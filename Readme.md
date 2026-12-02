@@ -4,8 +4,8 @@ Software-in-the-loop simulation of a custom 6-axis articulated robotic arm. Goal
 
 ## Status
 
-Planning stage. CAD not started. This README locks in scope and phase order before mechanical design begins.
-Date of start- 14th Sept 2026
+Planning stage. CAD almost done. This README locks in scope and phase order before mechanical design begins.
+Date of start- 2nd Dec 2026
 
 ## Scope
 
