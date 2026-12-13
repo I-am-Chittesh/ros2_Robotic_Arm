@@ -391,7 +391,7 @@
   </link>
   <joint
     name="joint6"
-    type="revolute">
+    type="fixed">
     <origin
       xyz="0.00053066 0.00075418 0.14673"
       rpy="0 0 -2.7828E-05" />
@@ -399,16 +399,6 @@
       link="link5" />
     <child
       link="link6" />
-    <axis
-      xyz="-0.0079724 0.99997 0" />
-    <limit
-      lower="-3.14"
-      upper="3.14"
-      effort="3"
-      velocity="3.5" />
-    <dynamics
-      damping="0.1"
-      friction="0.05" />
   </joint>
   <link
     name="gripper_link_left">
