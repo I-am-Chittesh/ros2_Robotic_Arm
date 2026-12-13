@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="arm6dof">
+
+  <!-- 1. Include verified SolidWorks URDF -->
+  <xacro:include filename="$(find arm6dof_description)/urdf/6arm_description.urdf" />
+
+  <!-- 2. Anchor base_link to Gazebo world -->
+  <link name="world" />
+  <joint name="world_to_base" type="fixed">
+    <parent link="world" />
+    <child link="base_link" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+  </joint>
+
+  <!-- Preserve link6 frame in Gazebo (useful later for mounting a wrist camera) -->
+  <gazebo reference="joint6">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
+
+  <!-- 3. Include ros2_control hardware interface and Gazebo Harmonic plugin -->
+  <xacro:include filename="$(find arm6dof_description)/urdf/arm6dof.ros2_control.xacro" />
+
+</robot>
