@@ -31,7 +31,7 @@
       <material
         name="">
         <color
-          rgba="1 1 1 0.35" />
+          rgba="1 1 1 1" />
       </material>
     </visual>
     <collision>
@@ -71,7 +71,7 @@
       <material
         name="">
         <color
-          rgba="1 1 1 0.35" />
+          rgba="1 1 1 1" />
       </material>
     </visual>
     <collision>
@@ -132,7 +132,7 @@
       <material
         name="">
         <color
-          rgba="1 1 1 0.35" />
+          rgba="1 1 1 1" />
       </material>
     </visual>
     <collision>
@@ -315,7 +315,7 @@
       <material
         name="">
         <color
-          rgba="1 1 1 0.35" />
+          rgba="1 1 1 1" />
       </material>
     </visual>
     <collision>
@@ -376,7 +376,7 @@
       <material
         name="">
         <color
-          rgba="1 1 1 0.35" />
+          rgba="1 1 1 1" />
       </material>
     </visual>
     <collision>
@@ -437,7 +437,7 @@
       <material
         name="">
         <color
-          rgba="1 1 1 0.35" />
+          rgba="1 1 1 1" />
       </material>
     </visual>
     <collision>
@@ -498,7 +498,7 @@
       <material
         name="">
         <color
-          rgba="1 1 1 0.35" />
+          rgba="1 1 1 1" />
       </material>
     </visual>
     <collision>
