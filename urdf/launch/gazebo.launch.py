@@ -18,7 +18,6 @@ def generate_launch_description():
     pkg_ros_gz_sim = get_package_share_directory('ros_gz_sim')
     xacro_file = os.path.join(pkg_share, 'urdf', 'arm6dof.urdf.xacro')
 
-    # Allow Gazebo Harmonic to resolve package://arm6dof_description/meshes/...
     gz_resource_path = os.path.dirname(pkg_share)
     if 'GZ_SIM_RESOURCE_PATH' in os.environ:
         gz_resource_path = (
