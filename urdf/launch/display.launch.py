@@ -5,7 +5,6 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    # Must match the <name> tag inside your package.xml
     pkg_share = get_package_share_directory('arm6dof_description')
     urdf_file = os.path.join(pkg_share, 'urdf', '6arm_description.urdf')
     rviz_config = os.path.join(pkg_share, 'rviz', 'display.rviz')
