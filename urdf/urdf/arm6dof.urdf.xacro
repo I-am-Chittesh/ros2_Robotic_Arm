@@ -12,12 +12,24 @@
     <origin xyz="0 0 0" rpy="0 0 0" />
   </joint>
 
-  <!-- Preserve link6 frame in Gazebo (useful later for mounting a wrist camera) -->
+  <!-- 3. Fixed Tool Center Point (TCP) between gripper fingertips -->
+  <link name="ee_link" />
+  <joint name="link6_to_ee" type="fixed">
+    <parent link="link6" />
+    <child link="ee_link" />
+    <!-- Adjust Z if ee_link sits slightly short or past the fingertip pinch point -->
+    <origin xyz="0 0 -0.05" rpy="0 0 0" />
+  </joint>
+
+  <!-- Preserve link6 and ee_link frames in Gazebo for wrist camera / TCP tracking -->
   <gazebo reference="joint6">
     <preserveFixedJoint>true</preserveFixedJoint>
   </gazebo>
+  <gazebo reference="link6_to_ee">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
 
-  <!-- 3. Include ros2_control hardware interface and Gazebo Harmonic plugin -->
+  <!-- 4. Include ros2_control hardware interface and Gazebo Harmonic plugin -->
   <xacro:include filename="$(find arm6dof_description)/urdf/arm6dof.ros2_control.xacro" />
 
 </robot>
