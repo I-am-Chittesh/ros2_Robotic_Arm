@@ -4,10 +4,11 @@ Software-in-the-loop simulation of a custom 6-axis articulated robotic arm. Goal
 
 ## Status
 
-Phases 1–3 completed (CAD/URDF, RViz2 TF verification, and Gazebo Harmonic + `ros2_control` trajectory execution working). Moving to Phase 4 (MoveIt 2).
-- **Date of start:** 2nd Dec 2026
-- **Date of latest update:** 14th Dec 2026
-
+```
+Phase 4 completed and is has a fully functional moveit controller as well.
+Currently working on Custom FK and IK controller Script.
+Last Updated: 17th December, 2026
+```
 ## Scope
 
 - **Scale:** Small desktop arm, ~30–40 cm reach, learning-scale (not industrial payload)
