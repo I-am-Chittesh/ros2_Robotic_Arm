@@ -269,13 +269,13 @@ def run_kdl_comparison(num_trials: int, out_dir: Path, ik_link: str, seed: int =
     axes[0].set_title(f"Convergence Rate (N={num_trials})")
     axes[0].grid(axis="y", linestyle="--", alpha=0.35)
 
-    axes[1].boxplot([dls_ms, kdl_ms], tick_labels=labels, showfliers=False)
+    axes[1].boxplot([dls_ms, kdl_ms], labels=labels, showfliers=False)
     axes[1].set_ylabel("Latency (ms)")
     axes[1].set_title("Solve Latency Distribution")
     axes[1].grid(axis="y", linestyle="--", alpha=0.35)
 
     err_series = [dls_err_mm if dls_err_mm else [0.0], kdl_err_mm if kdl_err_mm else [0.0]]
-    axes[2].boxplot(err_series, tick_labels=labels, showfliers=False)
+    axes[2].boxplot(err_series, labels=labels, showfliers=False)
     axes[2].set_ylabel("Position Error (mm)")
     axes[2].set_title("Position Accuracy (Successful Solves)")
     axes[2].grid(axis="y", linestyle="--", alpha=0.35)
