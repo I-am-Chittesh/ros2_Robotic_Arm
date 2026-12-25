@@ -20,6 +20,7 @@ setup(
         'console_scripts': [
             'verif = custom_kin.verif:main',
             'ik_controller = custom_kin.ik_controller:main',
+            'benchmarker = custom_kin.benchmarker:main',
         ],
     },
 )
