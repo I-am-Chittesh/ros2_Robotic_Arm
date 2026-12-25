@@ -13,12 +13,13 @@ setup(
     install_requires=['setuptools', 'numpy'],
     zip_safe=True,
     maintainer='Chittesh D',
-    maintainer_email='iamchitteshd@gmail.com',
+    maintainer_email='chittesh@todo.todo',
     description='Custom FK, Jacobian, DLS IK, and KDL benchmark for the 6-DOF robotic arm.',
     license='MIT',
     entry_points={
         'console_scripts': [
             'verif = custom_kin.verif:main',
+            'ik_controller = custom_kin.ik_controller:main',
         ],
     },
 )
