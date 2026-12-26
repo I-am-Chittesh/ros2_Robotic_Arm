@@ -90,8 +90,8 @@ class WristCamDetector:
             & (r_xy < 0.315)
         )
         for bx, by in bin_xy_list:
-            in_bin = (np.abs(pts_world[..., 0] - bx) < 0.056) & (
-                np.abs(pts_world[..., 1] - by) < 0.056
+            in_bin = (np.abs(pts_world[..., 0] - bx) < 0.062) & (
+                np.abs(pts_world[..., 1] - by) < 0.062
             )
             valid_3d &= ~in_bin
 
