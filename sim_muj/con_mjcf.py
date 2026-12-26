@@ -1,3 +1,7 @@
+'''
+convert urdf to mjcf
+'''
+
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,8 +24,8 @@ ARM_ACTUATORS = [
 ]
 
 GRIPPER_ACTUATORS = [
-    ("gripper_joint_left", (0.0, 0.025), 80.0, 8.0, 20.0),
-    ("gripper_joint_right", (0.0, 0.025), 80.0, 8.0, 20.0),
+    ("gripper_joint_left", (0.0, 0.025), 35.0, 5.0, 6.0),
+    ("gripper_joint_right", (0.0, 0.025), 35.0, 5.0, 6.0),
 ]
 
 
@@ -74,19 +78,32 @@ def postprocess_mjcf(xml_path: Path, mesh_dir: Path) -> None:
     compiler.attrib["meshdir"] = str(mesh_dir)
     compiler.attrib["angle"] = "radian"
 
-    if root.find("option") is None:
-        opt = ET.Element(
-            "option",
-            {"integrator": "implicitfast", "timestep": "0.002", "cone": "elliptic"},
-        )
-        root.insert(1, opt)
+    opt = root.find("option")
+    if opt is not None:
+        root.remove(opt)
+    opt = ET.Element(
+        "option",
+        {
+            "integrator": "implicitfast",
+            "timestep": "0.002",
+            "cone": "pyramidal",
+            "impratio": "10",
+            "noslip_iterations": "3",
+        },
+    )
+    root.insert(1, opt)
 
     default = root.find("default")
     if default is None:
         default = ET.Element("default")
         root.insert(2, default)
-    ET.SubElement(default, "joint", {"damping": "1.0", "armature": "0.02"})
-    ET.SubElement(default, "geom", {"margin": "0.001"})
+    ET.SubElement(default, "joint", {"damping": "1.0", "armature": "0.03"})
+    ET.SubElement(default, "geom", {"margin": "0.0005"})
+
+    for joint in root.iter("joint"):
+        if "gripper_joint" in joint.attrib.get("name", ""):
+            joint.attrib["armature"] = "0.05"
+            joint.attrib["damping"] = "1.5"
 
     for body in root.iter("body"):
         bname = body.attrib.get("name", "")
@@ -94,8 +111,8 @@ def postprocess_mjcf(xml_path: Path, mesh_dir: Path) -> None:
             for geom in body.findall("geom"):
                 geom.attrib["friction"] = "1.5 0.02 0.005"
                 geom.attrib["condim"] = "4"
-                geom.attrib["solimp"] = "0.95 0.99 0.001"
-                geom.attrib["solref"] = "0.01 1"
+                geom.attrib["solimp"] = "0.9 0.95 0.002"
+                geom.attrib["solref"] = "0.02 1"
 
     ee_body = next((b for b in root.iter("body") if b.attrib.get("name") == "ee_link"), None)
     if ee_body is not None:
