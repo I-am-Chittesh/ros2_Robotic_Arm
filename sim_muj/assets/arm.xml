@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="arm6dof">
   <compiler angle="radian" meshdir="/home/iamchittesh/jazzy_ws/src/ros2_Robotic_Arm/urdf/meshes" />
-  <option integrator="implicitfast" timestep="0.002" cone="pyramidal" impratio="5" noslip_iterations="2" />
+  <option integrator="implicitfast" timestep="0.002" cone="pyramidal" impratio="10" />
   <default>
     <joint damping="1.2" armature="0.05" />
   </default>
