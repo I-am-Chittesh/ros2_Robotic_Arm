@@ -55,14 +55,14 @@
                     <joint name="gripper_joint_left" type="slide" range="0 0.025" actuatorfrcrange="-10 10" damping="2.0" frictionloss="0.05" axis="1 0 0" armature="0.08" />
                     <geom type="mesh" contype="0" conaffinity="0" group="2" rgba="0.18 0.19 0.21 1" density="0" mesh="gripper_link_left" />
                     <geom type="mesh" rgba="0.18 0.19 0.21 1" mesh="gripper_link_left" contype="0" conaffinity="0" group="2" />
-                    <geom name="pad_left" type="box" pos="0.003936 0.000029 0.011789" quat="1.000000 0.000000 0.000000 0.000000" size="0.004000 0.009021 0.011000" contype="2" conaffinity="4" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1" rgba="0.15 0.80 0.85 0.45" />
+                    <geom name="pad_left" type="box" pos="0.003936 0.000029 0.011789" quat="1.000000 0.000000 0.000000 0.000000" size="0.004000 0.009021 0.011000" contype="2" conaffinity="4" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1" rgba="0.15 0.16 0.18 0.30" />
                   </body>
                   <body name="gripper_link_right">
                     <inertial pos="-0.0084137 -8.6068e-05 -0.013427" quat="0.99646 -0.000272813 0.0839787 0.00397135" mass="0.011005" diaginertia="4.38585e-06 4.20169e-06 4.82153e-07" />
                     <joint name="gripper_joint_right" type="slide" range="0 0.025" actuatorfrcrange="-10 10" damping="2.0" frictionloss="0.05" axis="-1 0 0" armature="0.08" />
                     <geom type="mesh" contype="0" conaffinity="0" group="2" rgba="0.18 0.19 0.21 1" density="0" mesh="gripper_link_right" />
                     <geom type="mesh" rgba="0.18 0.19 0.21 1" mesh="gripper_link_right" contype="0" conaffinity="0" group="2" />
-                    <geom name="pad_right" type="box" pos="-0.005367 -0.000062 0.011789" quat="1.000000 0.000000 0.000000 0.000000" size="0.004000 0.009021 0.011000" contype="2" conaffinity="4" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1" rgba="0.15 0.80 0.85 0.45" />
+                    <geom name="pad_right" type="box" pos="-0.005367 -0.000062 0.011789" quat="1.000000 0.000000 0.000000 0.000000" size="0.004000 0.009021 0.011000" contype="2" conaffinity="4" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1" rgba="0.15 0.16 0.18 0.30" />
                   </body>
                   <body name="ee_link" pos="0 0 -0.05">
                     <site name="ee_site" pos="0 0 0" size="0.005" rgba="1 0.2 0.2 0.8" />
