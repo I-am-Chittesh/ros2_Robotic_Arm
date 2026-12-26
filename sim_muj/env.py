@@ -153,21 +153,26 @@ class ArmPickEnv(gym.Env):
         self.data.qpos[idx + 3 : idx + 7] = [1.0, 0.0, 0.0, 0.0]
 
     def _apply_domain_randomization(self) -> None:
-        self.model.body_mass[:] = self.base_masses
-        self.model.geom_friction[:] = self.base_frictions
-        self.model.dof_damping[:] = self.base_damping
         if not self.domain_rand:
             return
+
+        self.model.body_mass[:] = self.base_masses
+        self.model.body_inertia[:] = self.base_inertias
+        self.model.geom_friction[:] = self.base_frictions
+        self.model.dof_damping[:] = self.base_damping
 
         for c in self.cube_names:
             bid = self.cube_body_ids[c]
             gid = self.cube_geom_ids[c]
-            self.model.body_mass[bid] = self.base_masses[bid] * self.np_random.uniform(0.6, 2.0)
+            scale = self.np_random.uniform(0.6, 2.0)
+            self.model.body_mass[bid] = self.base_masses[bid] * scale
+            self.model.body_inertia[bid] = self.base_inertias[bid] * scale
             self.model.geom_friction[gid, 0] = self.np_random.uniform(0.9, 1.8)
 
         for dof_id in self.arm_dof_ids:
             self.model.dof_damping[dof_id] = self.base_damping[dof_id] * self.np_random.uniform(0.7, 1.6)
 
+        mujoco.mj_setConst(self.model, self.data)
     def _set_phase(self, new_phase: int) -> None:
         self.phase = new_phase
         self.phase_timer = 0
