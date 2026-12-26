@@ -56,6 +56,8 @@ class ArmPickEnv(gym.Env):
             self.model.joint("gripper_joint_right").qposadr[0],
         ]
         self.ee_site_id = self.model.site("ee_site").id
+        self.pad_l_id = self.model.geom("pad_left").id
+        self.pad_r_id = self.model.geom("pad_right").id
 
         self.cube_names = ("red", "green", "blue")
         self.cube_qpos_ids = {
@@ -92,7 +94,7 @@ class ArmPickEnv(gym.Env):
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(6,), dtype=np.float32)
         self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(22,), dtype=np.float32)
 
-    def _gripper_verts_in_ee(self, grip_val: float) -> tuple[np.ndarray, np.ndarray]:
+    def _measure_pad_gap_and_tip(self, grip_val: float) -> tuple[float, np.ndarray]:
         mujoco.mj_resetData(self.model, self.data)
         for idx in self.arm_qpos_ids:
             self.data.qpos[idx] = 0.0
@@ -100,58 +102,19 @@ class ArmPickEnv(gym.Env):
             self.data.qpos[idx] = grip_val
         mujoco.mj_forward(self.model, self.data)
 
-        p_ee = self.data.site_xpos[self.ee_site_id].copy()
-        R_ee = self.data.site_xmat[self.ee_site_id].reshape(3, 3).copy()
+        p_ee = self.data.site_xpos[self.ee_site_id]
+        R_ee = self.data.site_xmat[self.ee_site_id].reshape(3, 3)
 
-        out = []
-        for bname in ("gripper_link_left", "gripper_link_right"):
-            bid = self.model.body(bname).id
-            pts = []
-            for gid in range(self.model.ngeom):
-                if (
-                    self.model.geom_bodyid[gid] == bid
-                    and self.model.geom_type[gid] == mujoco.mjtGeom.mjGEOM_MESH
-                ):
-                    mid = self.model.geom_dataid[gid]
-                    adr = self.model.mesh_vertadr[mid]
-                    num = self.model.mesh_vertnum[mid]
-                    v_loc = self.model.mesh_vert[adr : adr + num]
-                    R_g = self.data.geom_xmat[gid].reshape(3, 3)
-                    p_g = self.data.geom_xpos[gid]
-                    v_world = v_loc @ R_g.T + p_g
-                    pts.append((v_world - p_ee) @ R_ee)
-            out.append(np.vstack(pts))
-        return out[0], out[1]
-
-    def _measure_gap_and_tip(self, grip_val: float) -> tuple[float, np.ndarray]:
-        vl, vr = self._gripper_verts_in_ee(grip_val)
-        all_v = np.vstack([vl, vr])
-        z_max, z_min = float(all_v[:, 2].max()), float(all_v[:, 2].min())
-
-        if abs(z_max) >= abs(z_min):
-            mask_l = vl[:, 2] > z_max - 0.025
-            mask_r = vr[:, 2] > z_max - 0.025
-            z_pad = z_max - 0.014
-        else:
-            mask_l = vl[:, 2] < z_min + 0.025
-            mask_r = vr[:, 2] < z_min + 0.025
-            z_pad = z_min + 0.014
-
-        tl = vl[mask_l]
-        tr = vr[mask_r]
-        if tl[:, 0].mean() >= tr[:, 0].mean():
-            pos_jaw, neg_jaw = tl, tr
-        else:
-            pos_jaw, neg_jaw = tr, tl
-
-        gap = float(pos_jaw[:, 0].min() - neg_jaw[:, 0].max())
-        x_mid = 0.5 * float(pos_jaw[:, 0].min() + neg_jaw[:, 0].max())
-        y_mid = 0.5 * float(tl[:, 1].mean() + tr[:, 1].mean())
-        return gap, np.array([x_mid, y_mid, z_pad], dtype=float)
+        pl_ee = R_ee.T @ (self.data.geom_xpos[self.pad_l_id] - p_ee)
+        pr_ee = R_ee.T @ (self.data.geom_xpos[self.pad_r_id] - p_ee)
+        hx_sum = float(self.model.geom_size[self.pad_l_id, 0] + self.model.geom_size[self.pad_r_id, 0])
+        gap = abs(float(pl_ee[0] - pr_ee[0])) - hx_sum
+        tip = 0.5 * (pl_ee + pr_ee)
+        return gap, tip
 
     def _calibrate_gripper(self) -> None:
-        gap_0, tip_0 = self._measure_gap_and_tip(0.0)
-        gap_max, tip_max = self._measure_gap_and_tip(0.025)
+        gap_0, tip_0 = self._measure_pad_gap_and_tip(0.0)
+        gap_max, tip_max = self._measure_pad_gap_and_tip(0.025)
 
         if gap_max >= gap_0:
             self.grip_open, self.grip_closed = 0.025, 0.0
@@ -163,7 +126,7 @@ class ArmPickEnv(gym.Env):
         self.tip_offset_ee = tip
         self.approach_dir_ee = tip / max(float(np.linalg.norm(tip)), 1e-6)
         print(
-            f"[ArmPickEnv] Gripper calibrated: open={self.grip_open:.3f} (gap={open_gap*1000:.1f} mm) | "
+            f"[ArmPickEnv] Pads calibrated: open={self.grip_open:.3f} (gap={open_gap*1000:.1f} mm) | "
             f"closed={self.grip_closed:.3f} (gap={closed_gap*1000:.1f} mm) | "
             f"pinch_offset_ee={np.round(self.tip_offset_ee*1000, 1).tolist()} mm"
         )
@@ -227,15 +190,15 @@ class ArmPickEnv(gym.Env):
         if self.phase == 0:
             p_des = cube_pos + np.array([0.0, 0.0, 0.075])
             grip_des = self.grip_open
-            aligned = xy_dist < 0.025 and abs(p_pinch[2] - p_des[2]) < 0.032 and z_tool[2] < -0.60
-            timed_ready = self.phase_timer > 45 and xy_dist < 0.032
+            aligned = xy_dist < 0.022 and abs(p_pinch[2] - p_des[2]) < 0.030 and z_tool[2] < -0.60
+            timed_ready = self.phase_timer > 45 and xy_dist < 0.030
             if aligned or timed_ready:
                 self._set_phase(1)
                 self.close_timer = 0
                 self.lifted = False
         elif self.phase == 1:
-            p_des = cube_pos + np.array([0.0, 0.0, 0.004])
-            at_cube = xy_dist < 0.022 and abs(p_pinch[2] - p_des[2]) < 0.018
+            p_des = cube_pos + np.array([0.0, 0.0, 0.002])
+            at_cube = xy_dist < 0.020 and abs(p_pinch[2] - p_des[2]) < 0.016
             if at_cube or self.close_timer > 0:
                 grip_des = self.grip_closed
                 self.close_timer += 1
@@ -246,15 +209,15 @@ class ArmPickEnv(gym.Env):
                 grip_des = self.grip_open
         elif self.phase == 2:
             grip_des = self.grip_closed
-            w_ori = 0.06
+            w_ori = 0.05
             if pinch_cube_dist > 0.075:
                 self._set_phase(0)
                 self.lifted = False
                 p_des = cube_pos + np.array([0.0, 0.0, 0.075])
                 grip_des = self.grip_open
             elif not self.lifted:
-                p_des = np.array([cube_pos[0], cube_pos[1], 0.115])
-                if cube_pos[2] > 0.055 or self.phase_timer > 30:
+                p_des = np.array([cube_pos[0], cube_pos[1], 0.110])
+                if cube_pos[2] > 0.055 or self.phase_timer > 25:
                     self.lifted = True
             else:
                 p_des = goal_pos + np.array([0.0, 0.0, 0.085])
@@ -397,6 +360,7 @@ class ArmPickEnv(gym.Env):
         info = {
             "is_success": success,
             "phase": self.phase,
+            "lifted": self.lifted,
             "dist_ee_cube": dist_pinch_cube,
             "dist_cube_goal": dist_cube_goal,
             "cube_z": float(cube_pos[2]),
