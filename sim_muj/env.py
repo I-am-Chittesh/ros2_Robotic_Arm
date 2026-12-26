@@ -283,8 +283,8 @@ class ArmPickEnv(gym.Env):
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)
-        mujoco.mj_resetData(self.model, self.data)
         self._apply_domain_randomization()
+        mujoco.mj_resetData(self.model, self.data)
 
         for idx, val in zip(self.arm_qpos_ids, self.q_init):
             self.data.qpos[idx] = val
