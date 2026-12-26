@@ -12,7 +12,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from env import ArmPickEnv
+from env import ArmPickEnv, COLORS
 
 
 def make_env(
@@ -60,14 +60,13 @@ class SuccessEvalCallback(BaseCallback):
         if self.n_calls % self.eval_freq != 0:
             return True
 
-        colors = ("red", "green", "blue")
         successes = []
         rewards = []
         lengths = []
         goal_errs = []
 
         for ep in range(self.n_eval_episodes):
-            opts = {"color": colors[ep % 3]} if self.target_color == "all" else None
+            opts = {"color": COLORS[ep % len(COLORS)]} if self.target_color == "all" else None
             obs, _ = self.eval_env.reset(seed=self.seed + ep, options=opts)
             done = False
             ep_r = 0.0
@@ -110,14 +109,14 @@ class SuccessEvalCallback(BaseCallback):
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["residual", "pure_rl"], default="residual")
-    parser.add_argument("--color", choices=["all", "red", "green", "blue"], default="all")
-    parser.add_argument("--envs", type=int, default=1)
-    parser.add_argument("--steps", type=int, default=30000)
-    parser.add_argument("--n-steps", type=int, default=512)
-    parser.add_argument("--batch-size", type=int, default=128)
+    parser.add_argument("--color", choices=["all", *COLORS], default="all")
+    parser.add_argument("--envs", type=int, default=8)
+    parser.add_argument("--steps", type=int, default=300000)
+    parser.add_argument("--n-steps", type=int, default=256)
+    parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--lr", type=float, default=3e-4)
-    parser.add_argument("--eval-freq", type=int, default=6000)
-    parser.add_argument("--eval-episodes", type=int, default=15)
+    parser.add_argument("--eval-freq", type=int, default=24000)
+    parser.add_argument("--eval-episodes", type=int, default=16)
     parser.add_argument("--domain-rand", action="store_true")
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--resume", type=Path, default=None)
@@ -196,7 +195,7 @@ def main() -> None:
             seed=args.seed + 1000,
         ),
         CheckpointCallback(
-            save_freq=max(1, 30000 // args.envs),
+            save_freq=max(1, 40000 // args.envs),
             save_path=str(ckpt_dir),
             name_prefix="ppo",
         ),
