@@ -71,6 +71,7 @@ class ArmPickEnv(gym.Env):
         }
 
         self.base_masses = self.model.body_mass.copy()
+        self.base_inertias = self.model.body_inertia.copy()
         self.base_frictions = self.model.geom_friction.copy()
         self.base_damping = self.model.dof_damping.copy()
 
