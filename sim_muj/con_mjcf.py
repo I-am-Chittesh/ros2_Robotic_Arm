@@ -83,8 +83,7 @@ def add_core_elements(xml_path: Path, mesh_dir: Path) -> None:
             "integrator": "implicitfast",
             "timestep": "0.002",
             "cone": "pyramidal",
-            "impratio": "5",
-            "noslip_iterations": "2",
+            "impratio": "10",
         },
     )
     root.insert(1, opt)
