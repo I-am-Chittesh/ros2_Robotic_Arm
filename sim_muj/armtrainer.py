@@ -41,6 +41,7 @@ class SuccessEvalCallback(BaseCallback):
     def __init__(
         self,
         eval_env: ArmPickEnv,
+        target_color: str,
         eval_freq: int,
         n_eval_episodes: int,
         save_path: Path,
@@ -48,6 +49,7 @@ class SuccessEvalCallback(BaseCallback):
     ) -> None:
         super().__init__()
         self.eval_env = eval_env
+        self.target_color = target_color
         self.eval_freq = max(1, eval_freq)
         self.n_eval_episodes = n_eval_episodes
         self.save_path = save_path
@@ -58,37 +60,42 @@ class SuccessEvalCallback(BaseCallback):
         if self.n_calls % self.eval_freq != 0:
             return True
 
+        colors = ("red", "green", "blue")
         successes = []
         rewards = []
         lengths = []
+        goal_errs = []
 
         for ep in range(self.n_eval_episodes):
-            obs, _ = self.eval_env.reset(seed=self.seed + ep)
+            opts = {"color": colors[ep % 3]} if self.target_color == "all" else None
+            obs, _ = self.eval_env.reset(seed=self.seed + ep, options=opts)
             done = False
             ep_r = 0.0
             ep_len = 0
-            ep_ok = False
+            info = {}
             while not done:
                 action, _ = self.model.predict(obs, deterministic=True)
                 obs, r, term, trunc, info = self.eval_env.step(action)
                 ep_r += float(r)
                 ep_len += 1
-                ep_ok = bool(info.get("is_success", False))
                 done = term or trunc
-            successes.append(ep_ok)
+            successes.append(bool(info.get("is_success", False)))
             rewards.append(ep_r)
             lengths.append(ep_len)
+            goal_errs.append(float(info.get("dist_cube_goal", 0.0)) * 1000.0)
 
         sr = 100.0 * float(np.mean(successes))
         mean_r = float(np.mean(rewards))
         mean_l = float(np.mean(lengths))
+        mean_err = float(np.mean(goal_errs))
 
         self.logger.record("eval/success_rate", sr)
         self.logger.record("eval/mean_reward", mean_r)
         self.logger.record("eval/mean_ep_length", mean_l)
+        self.logger.record("eval/mean_goal_err_mm", mean_err)
         print(
             f"[Eval @ {self.num_timesteps:7d} steps] "
-            f"success={sr:5.1f}% | mean_reward={mean_r:7.2f} | mean_steps={mean_l:5.1f}"
+            f"success={sr:5.1f}% | reward={mean_r:6.2f} | steps={mean_l:5.1f} | goal_err={mean_err:5.1f} mm"
         )
 
         score = (sr, mean_r)
@@ -103,14 +110,14 @@ class SuccessEvalCallback(BaseCallback):
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["residual", "pure_rl"], default="residual")
-    parser.add_argument("--color", choices=["red", "green", "blue"], default="red")
+    parser.add_argument("--color", choices=["all", "red", "green", "blue"], default="all")
     parser.add_argument("--envs", type=int, default=1)
-    parser.add_argument("--steps", type=int, default=50000)
+    parser.add_argument("--steps", type=int, default=30000)
     parser.add_argument("--n-steps", type=int, default=512)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--lr", type=float, default=3e-4)
-    parser.add_argument("--eval-freq", type=int, default=5000)
-    parser.add_argument("--eval-episodes", type=int, default=10)
+    parser.add_argument("--eval-freq", type=int, default=6000)
+    parser.add_argument("--eval-episodes", type=int, default=15)
     parser.add_argument("--domain-rand", action="store_true")
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--resume", type=Path, default=None)
@@ -182,13 +189,14 @@ def main() -> None:
     callbacks = [
         SuccessEvalCallback(
             eval_env=eval_env,
+            target_color=args.color,
             eval_freq=max(1, args.eval_freq // args.envs),
             n_eval_episodes=args.eval_episodes,
             save_path=run_dir,
             seed=args.seed + 1000,
         ),
         CheckpointCallback(
-            save_freq=max(1, 20000 // args.envs),
+            save_freq=max(1, 30000 // args.envs),
             save_path=str(ckpt_dir),
             name_prefix="ppo",
         ),
