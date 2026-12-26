@@ -57,6 +57,7 @@ class InteractiveArmSandbox:
         self.bin_xy_list = [self.env.zone_targets[c][:2].copy() for c in COLORS]
 
         self.cube_map: dict[str, tuple[np.ndarray, float]] = {}
+        self.pending_hits: dict[str, list[tuple[np.ndarray, float]]] = {c: [] for c in COLORS}
         self.sorted_colors: set[str] = set()
         self.active_color: str | None = None
         self.custom_goal: np.ndarray | None = None
@@ -101,6 +102,7 @@ class InteractiveArmSandbox:
     def _reset_scene(self, seed: int) -> None:
         self.env.reset(seed=seed)
         self.cube_map.clear()
+        self.pending_hits = {c: [] for c in COLORS}
         self.sorted_colors.clear()
         self.active_color = None
         self.custom_goal = None
@@ -208,9 +210,27 @@ class InteractiveArmSandbox:
         cv2.circle(panel, (cx, cy), 14, (85, 92, 105), -1)
 
         for c in COLORS:
-            bx, by = self._world_to_radar(self.env.zone_targets[c][:2])
-            s = int(0.042 * RADAR_SCALE)
-            cv2.rectangle(panel, (bx - s, by - s), (bx + s, by + s), BGR_COLORS[c], 1)
+            if c == self.active_color:
+                continue
+            det = dets.get(c)
+            if det is None:
+                self.pending_hits[c].clear()
+                continue
+            if c in self.cube_map:
+                old_p, old_e = self.cube_map[c]
+                if np.linalg.norm(det.pos[:2] - old_p[:2]) < 0.06:
+                    self.cube_map[c] = (0.7 * old_p + 0.3 * det.pos, 0.75 * old_e + 0.25 * det.edge)
+                    self.pending_hits[c].clear()
+                    continue
+            hits = self.pending_hits[c]
+            if hits and np.linalg.norm(det.pos[:2] - hits[-1][0][:2]) > 0.05:
+                hits.clear()
+            hits.append((det.pos.copy(), det.edge))
+            if len(hits) >= 3:
+                pos_med = np.median(np.array([h[0] for h in hits]), axis=0)
+                edge_med = float(np.median([h[1] for h in hits]))
+                self.cube_map[c] = (pos_med, edge_med)
+                hits.clear()
 
         for c, (pos, edge) in self.cube_map.items():
             px, py = self._world_to_radar(pos[:2])
