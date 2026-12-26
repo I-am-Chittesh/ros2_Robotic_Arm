@@ -5,10 +5,12 @@ Software-in-the-loop simulation of a custom 6-axis articulated robotic arm. Goal
 ## Status
 
 ```
-Phase 4 completed and is has a fully functional moveit controller as well.
-Currently working on Custom FK and IK controller Script.
-Last Updated: 17th December, 2026
+MoveIt 2, custom FK/IK, and MuJoCo Phases A & B are complete.
+The arm now scans a 360° workspace with a wrist RGB-D camera and sorts variable-size RGBY cubes using a Residual RL policy (custom IK + PPO) trained with domain randomization, plus a live interactive sandbox.
+Currently working on Phase C: zero-shot deployment to ROS 2 Jazzy + Gazebo Harmonic.
+Last Updated: 26th December, 2026
 ```
+
 ## Scope
 
 - **Scale:** Small desktop arm, ~30–40 cm reach, learning-scale (not industrial payload)
