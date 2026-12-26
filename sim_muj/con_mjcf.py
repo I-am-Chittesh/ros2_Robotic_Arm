@@ -20,8 +20,8 @@ ARM_ACTUATORS = [
 ]
 
 GRIPPER_ACTUATORS = [
-    ("gripper_joint_left", (0.0, 0.025), 25.0, 5.0, 4.0),
-    ("gripper_joint_right", (0.0, 0.025), 25.0, 5.0, 4.0),
+    ("gripper_joint_left", (0.0, 0.025), 200.0, 15.0, 4.0),
+    ("gripper_joint_right", (0.0, 0.025), 200.0, 15.0, 4.0),
 ]
 
 
