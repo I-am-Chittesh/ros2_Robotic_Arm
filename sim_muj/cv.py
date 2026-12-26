@@ -73,7 +73,7 @@ class WristCamDetector:
         cam_rot: np.ndarray,
         table_z: float,
         bin_xy_list: list[np.ndarray],
-        min_area: float = 30.0,
+        min_area: float = 50.0,
     ) -> dict[str, Detection]:
         pts_cam = np.stack([self.u_norm * depth, self.v_norm * depth, -depth], axis=-1)
         pts_world = pts_cam @ cam_rot.T + cam_pos
