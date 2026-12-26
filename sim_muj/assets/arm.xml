@@ -1,10 +1,10 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="arm6dof">
   <compiler angle="radian" meshdir="/home/iamchittesh/jazzy_ws/src/ros2_Robotic_Arm/urdf/meshes" />
-  <option integrator="implicitfast" timestep="0.002" cone="elliptic" />
+  <option integrator="implicitfast" timestep="0.002" cone="pyramidal" impratio="10" noslip_iterations="3" />
   <default>
-    <joint damping="1.0" armature="0.02" />
-    <geom margin="0.001" />
+    <joint damping="1.0" armature="0.03" />
+    <geom margin="0.0005" />
   </default>
   <asset>
     <mesh name="base_link" content_type="model/stl" file="base_link.STL" />
@@ -53,15 +53,15 @@
                   <geom pos="9.75782e-18 5.63785e-18 5.27356e-16" quat="1 0 0 0" type="mesh" rgba="0.3 0.32 0.34 1" mesh="link6" />
                   <body name="gripper_link_left">
                     <inertial pos="0.0069833 5.817e-05 -0.013427" quat="0.99646 0.000403325 -0.0839779 0.00391761" mass="0.011005" diaginertia="4.38585e-06 4.2017e-06 4.82154e-07" />
-                    <joint name="gripper_joint_left" type="slide" range="0 0.025" actuatorfrcrange="-10 10" damping="0.1" frictionloss="0.05" axis="1 0 0" />
-                    <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.18 0.19 0.21 1" density="0" mesh="gripper_link_left" friction="1.5 0.02 0.005" condim="4" solimp="0.95 0.99 0.001" solref="0.01 1" />
-                    <geom type="mesh" rgba="0.18 0.19 0.21 1" mesh="gripper_link_left" friction="1.5 0.02 0.005" condim="4" solimp="0.95 0.99 0.001" solref="0.01 1" />
+                    <joint name="gripper_joint_left" type="slide" range="0 0.025" actuatorfrcrange="-10 10" damping="1.5" frictionloss="0.05" axis="1 0 0" armature="0.05" />
+                    <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.18 0.19 0.21 1" density="0" mesh="gripper_link_left" friction="1.5 0.02 0.005" condim="4" solimp="0.9 0.95 0.002" solref="0.02 1" />
+                    <geom type="mesh" rgba="0.18 0.19 0.21 1" mesh="gripper_link_left" friction="1.5 0.02 0.005" condim="4" solimp="0.9 0.95 0.002" solref="0.02 1" />
                   </body>
                   <body name="gripper_link_right">
                     <inertial pos="-0.0084137 -8.6068e-05 -0.013427" quat="0.99646 -0.000272813 0.0839787 0.00397135" mass="0.011005" diaginertia="4.38585e-06 4.20169e-06 4.82153e-07" />
-                    <joint name="gripper_joint_right" type="slide" range="0 0.025" actuatorfrcrange="-10 10" damping="0.1" frictionloss="0.05" axis="-1 0 0" />
-                    <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.18 0.19 0.21 1" density="0" mesh="gripper_link_right" friction="1.5 0.02 0.005" condim="4" solimp="0.95 0.99 0.001" solref="0.01 1" />
-                    <geom type="mesh" rgba="0.18 0.19 0.21 1" mesh="gripper_link_right" friction="1.5 0.02 0.005" condim="4" solimp="0.95 0.99 0.001" solref="0.01 1" />
+                    <joint name="gripper_joint_right" type="slide" range="0 0.025" actuatorfrcrange="-10 10" damping="1.5" frictionloss="0.05" axis="-1 0 0" armature="0.05" />
+                    <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.18 0.19 0.21 1" density="0" mesh="gripper_link_right" friction="1.5 0.02 0.005" condim="4" solimp="0.9 0.95 0.002" solref="0.02 1" />
+                    <geom type="mesh" rgba="0.18 0.19 0.21 1" mesh="gripper_link_right" friction="1.5 0.02 0.005" condim="4" solimp="0.9 0.95 0.002" solref="0.02 1" />
                   </body>
                   <body name="ee_link" pos="0 0 -0.05">
                     <site name="ee_site" pos="0 0 0" size="0.006" rgba="1 0.2 0.2 1" />
@@ -83,7 +83,7 @@
     <position name="act_joint3" joint="joint3" kp="120.0" kv="12.0" ctrlrange="-3.0 0.35" forcerange="-40.0 40.0" />
     <position name="act_joint4" joint="joint4" kp="80.0" kv="8.0" ctrlrange="-3.14 3.14" forcerange="-25.0 25.0" />
     <position name="act_joint5" joint="joint5" kp="80.0" kv="8.0" ctrlrange="-1.8 1.8" forcerange="-25.0 25.0" />
-    <position name="act_gripper_joint_left" joint="gripper_joint_left" kp="80.0" kv="8.0" ctrlrange="0.0 0.025" forcerange="-20.0 20.0" />
-    <position name="act_gripper_joint_right" joint="gripper_joint_right" kp="80.0" kv="8.0" ctrlrange="0.0 0.025" forcerange="-20.0 20.0" />
+    <position name="act_gripper_joint_left" joint="gripper_joint_left" kp="35.0" kv="5.0" ctrlrange="0.0 0.025" forcerange="-6.0 6.0" />
+    <position name="act_gripper_joint_right" joint="gripper_joint_right" kp="35.0" kv="5.0" ctrlrange="0.0 0.025" forcerange="-6.0 6.0" />
   </actuator>
 </mujoco>
