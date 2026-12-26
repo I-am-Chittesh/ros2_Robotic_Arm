@@ -131,6 +131,7 @@ class InteractiveArmSandbox:
                     bx, by, bw, bh = det.bbox
                     if bx - 6 <= x <= bx + bw + 6 and by - 6 <= y <= by + bh + 6:
                         self.cube_map[color] = (det.pos.copy(), det.edge)
+                        self.pending_hits[color].clear()
                         self.abort_task = True
                         self.pending_cmd = ("sort", color)
                         return
@@ -189,26 +190,6 @@ class InteractiveArmSandbox:
         self.last_cam_rot = cam_rot
         self.last_detections = dets
 
-        for c, det in dets.items():
-            if c != self.active_color:
-                if c in self.cube_map:
-                    old_p, old_e = self.cube_map[c]
-                    if np.linalg.norm(det.pos[:2] - old_p[:2]) < 0.06:
-                        self.cube_map[c] = (0.7 * old_p + 0.3 * det.pos, 0.75 * old_e + 0.25 * det.edge)
-                    else:
-                        self.cube_map[c] = (det.pos.copy(), det.edge)
-                else:
-                    self.cube_map[c] = (det.pos.copy(), det.edge)
-        return dets
-
-    def _draw_radar(self) -> np.ndarray:
-        panel = np.full((RADAR_H, RADAR_W, 3), (22, 24, 28), dtype=np.uint8)
-        cx, cy = RADAR_W // 2, RADAR_H // 2
-
-        cv2.circle(panel, (cx, cy), int(0.30 * RADAR_SCALE), (52, 58, 68), 1)
-        cv2.circle(panel, (cx, cy), int(0.145 * RADAR_SCALE), (52, 58, 68), 1)
-        cv2.circle(panel, (cx, cy), 14, (85, 92, 105), -1)
-
         for c in COLORS:
             if c == self.active_color:
                 continue
@@ -231,6 +212,21 @@ class InteractiveArmSandbox:
                 edge_med = float(np.median([h[1] for h in hits]))
                 self.cube_map[c] = (pos_med, edge_med)
                 hits.clear()
+
+        return dets
+
+    def _draw_radar(self) -> np.ndarray:
+        panel = np.full((RADAR_H, RADAR_W, 3), (22, 24, 28), dtype=np.uint8)
+        cx, cy = RADAR_W // 2, RADAR_H // 2
+
+        cv2.circle(panel, (cx, cy), int(0.30 * RADAR_SCALE), (52, 58, 68), 1)
+        cv2.circle(panel, (cx, cy), int(0.145 * RADAR_SCALE), (52, 58, 68), 1)
+        cv2.circle(panel, (cx, cy), 14, (85, 92, 105), -1)
+
+        for c in COLORS:
+            bx, by = self._world_to_radar(self.env.zone_targets[c][:2])
+            s = int(0.042 * RADAR_SCALE)
+            cv2.rectangle(panel, (bx - s, by - s), (bx + s, by + s), BGR_COLORS[c], 1)
 
         for c, (pos, edge) in self.cube_map.items():
             px, py = self._world_to_radar(pos[:2])
@@ -596,6 +592,7 @@ class InteractiveArmSandbox:
             else:
                 self.cube_map[color] = (custom_goal.copy(), edge_est)
                 self.custom_goal = None
+            self.pending_hits[color].clear()
 
         self.active_color = None
         self.q_hold = self.env._get_arm_q()
