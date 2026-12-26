@@ -1,0 +1,89 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="arm6dof">
+  <compiler angle="radian" meshdir="/home/iamchittesh/jazzy_ws/src/ros2_Robotic_Arm/urdf/meshes" />
+  <option integrator="implicitfast" timestep="0.002" cone="elliptic" />
+  <default>
+    <joint damping="1.0" armature="0.02" />
+    <geom margin="0.001" />
+  </default>
+  <asset>
+    <mesh name="base_link" content_type="model/stl" file="base_link.STL" />
+    <mesh name="link1" content_type="model/stl" file="link1.STL" />
+    <mesh name="link2" content_type="model/stl" file="link2.STL" />
+    <mesh name="link3" content_type="model/stl" file="link3.STL" />
+    <mesh name="link4" content_type="model/stl" file="link4.STL" />
+    <mesh name="link5" content_type="model/stl" file="link5.STL" />
+    <mesh name="link6" content_type="model/stl" file="link6.STL" />
+    <mesh name="gripper_link_left" content_type="model/stl" file="gripper_link_left.STL" />
+    <mesh name="gripper_link_right" content_type="model/stl" file="gripper_link_right.STL" />
+  </asset>
+  <worldbody>
+    <body name="base_link">
+      <inertial pos="-1.93323e-13 0 0.000979899" quat="0.5 0.5 -0.5 0.5" mass="0.645121" diaginertia="0.00280481 0.00182182 0.00182182" />
+      <geom quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.18 0.19 0.21 1" density="0" mesh="base_link" />
+      <geom quat="1 0 0 0" type="mesh" rgba="0.18 0.19 0.21 1" mesh="base_link" />
+      <body name="link1">
+        <inertial pos="1.4362e-09 1.2805e-09 0.13531" quat="1 -6.56741e-07 4.51291e-08 -5.34541e-09" mass="0.55578" diaginertia="0.0015509 0.0012908 0.0012526" />
+        <joint name="joint1" range="-3.14 3.14" actuatorfrcrange="-15 15" damping="0.3" frictionloss="0.1" axis="0 0 -1" />
+        <geom pos="5.71747e-21 -1.74701e-21 -5.55112e-16" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.3 0.32 0.34 1" density="0" mesh="link1" />
+        <geom pos="5.71747e-21 -1.74701e-21 -5.55112e-16" quat="1 0 0 0" type="mesh" rgba="0.3 0.32 0.34 1" mesh="link1" />
+        <body name="link2" pos="0 0 0.2132">
+          <inertial pos="-0.00011068 -0.0038634 0.067024" quat="0.99999 -0.0044248 -0.000921744 -0.000160209" mass="0.52466" diaginertia="0.0014328 0.00120935 0.000524783" />
+          <joint name="joint2" range="-1 1.25" actuatorfrcrange="-25 25" damping="0.5" frictionloss="0.1" axis="0 1 0" />
+          <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.3 0.32 0.34 1" density="0" mesh="link2" />
+          <geom type="mesh" rgba="0.3 0.32 0.34 1" mesh="link2" />
+          <body name="link3" pos="-0.00023188 0 0.13393" quat="0.500423 -0.499575 0.499577 -0.500425">
+            <inertial pos="0.00051474 -3.3807e-05 0.023291" quat="0.999999 -0.00142923 -0.000128923 9.07347e-05" mass="0.32156" diaginertia="0.00059711 0.000522593 0.000172947" />
+            <joint name="joint3" range="-3 0.35" actuatorfrcrange="-15 15" damping="0.3" frictionloss="0.1" axis="-1 0 0" />
+            <geom quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.3 0.32 0.34 1" density="0" mesh="link3" />
+            <geom quat="1 0 0 0" type="mesh" rgba="0.3 0.32 0.34 1" mesh="link3" />
+            <body name="link4" pos="0 0.00053147 0.079002" quat="-3.6732e-06 -3.17971e-09 -0.00086565 -1">
+              <inertial pos="0.011994 -0.00030647 0.057485" quat="0.705035 -0.0104375 0.0124422 0.708986" mass="0.62059" diaginertia="0.000705313 0.000606509 0.000380528" />
+              <joint name="joint4" range="-3.14 3.14" actuatorfrcrange="-5 5" damping="0.1" frictionloss="0.05" axis="0 0 -1" />
+              <geom pos="-4.33681e-18 -1.40946e-18 -2.35922e-16" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.3 0.32 0.34 1" density="0" mesh="link4" />
+              <geom pos="-4.33681e-18 -1.40946e-18 -2.35922e-16" quat="1 0 0 0" type="mesh" rgba="0.3 0.32 0.34 1" mesh="link4" />
+              <body name="link5" pos="0.00017864 0 0.10849" quat="0.999384 0.0350883 0.000278428 -9.7756e-06">
+                <inertial pos="0.00020352 1.6122e-06 0.0037998" quat="0.999991 -5.92178e-06 0.0016714 0.00397224" mass="0.16875" diaginertia="0.000113363 7.23854e-05 5.70374e-05" />
+                <joint name="joint5" range="-1.8 1.8" actuatorfrcrange="-5 5" damping="0.1" frictionloss="0.05" axis="0.999968 0.00794459 0" />
+                <geom quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.3 0.32 0.34 1" density="0" mesh="link5" />
+                <geom quat="1 0 0 0" type="mesh" rgba="0.3 0.32 0.34 1" mesh="link5" />
+                <body name="link6" pos="0.00053066 0.00075418 0.14673" quat="1 0 0 -1.3914e-05">
+                  <inertial pos="-0.00034997 -0.00018257 -0.084651" quat="0.532502 0.454665 0.457936 0.547737" mass="0.044631" diaginertia="1.8288e-05 1.02869e-05 9.79519e-06" />
+                  <geom pos="9.75782e-18 5.63785e-18 5.27356e-16" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="1" rgba="0.3 0.32 0.34 1" density="0" mesh="link6" />
+                  <geom pos="9.75782e-18 5.63785e-18 5.27356e-16" quat="1 0 0 0" type="mesh" rgba="0.3 0.32 0.34 1" mesh="link6" />
+                  <body name="gripper_link_left">
+                    <inertial pos="0.0069833 5.817e-05 -0.013427" quat="0.99646 0.000403325 -0.0839779 0.00391761" mass="0.011005" diaginertia="4.38585e-06 4.2017e-06 4.82154e-07" />
+                    <joint name="gripper_joint_left" type="slide" range="0 0.025" actuatorfrcrange="-10 10" damping="0.1" frictionloss="0.05" axis="1 0 0" />
+                    <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.18 0.19 0.21 1" density="0" mesh="gripper_link_left" friction="1.5 0.02 0.005" condim="4" solimp="0.95 0.99 0.001" solref="0.01 1" />
+                    <geom type="mesh" rgba="0.18 0.19 0.21 1" mesh="gripper_link_left" friction="1.5 0.02 0.005" condim="4" solimp="0.95 0.99 0.001" solref="0.01 1" />
+                  </body>
+                  <body name="gripper_link_right">
+                    <inertial pos="-0.0084137 -8.6068e-05 -0.013427" quat="0.99646 -0.000272813 0.0839787 0.00397135" mass="0.011005" diaginertia="4.38585e-06 4.20169e-06 4.82153e-07" />
+                    <joint name="gripper_joint_right" type="slide" range="0 0.025" actuatorfrcrange="-10 10" damping="0.1" frictionloss="0.05" axis="-1 0 0" />
+                    <geom type="mesh" contype="0" conaffinity="0" group="1" rgba="0.18 0.19 0.21 1" density="0" mesh="gripper_link_right" friction="1.5 0.02 0.005" condim="4" solimp="0.95 0.99 0.001" solref="0.01 1" />
+                    <geom type="mesh" rgba="0.18 0.19 0.21 1" mesh="gripper_link_right" friction="1.5 0.02 0.005" condim="4" solimp="0.95 0.99 0.001" solref="0.01 1" />
+                  </body>
+                  <body name="ee_link" pos="0 0 -0.05">
+                    <site name="ee_site" pos="0 0 0" size="0.006" rgba="1 0.2 0.2 1" />
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <equality>
+    <joint joint1="gripper_joint_right" joint2="gripper_joint_left" />
+  </equality>
+  <actuator>
+    <position name="act_joint1" joint="joint1" kp="120.0" kv="12.0" ctrlrange="-3.14 3.14" forcerange="-40.0 40.0" />
+    <position name="act_joint2" joint="joint2" kp="140.0" kv="14.0" ctrlrange="-1.0 1.25" forcerange="-50.0 50.0" />
+    <position name="act_joint3" joint="joint3" kp="120.0" kv="12.0" ctrlrange="-3.0 0.35" forcerange="-40.0 40.0" />
+    <position name="act_joint4" joint="joint4" kp="80.0" kv="8.0" ctrlrange="-3.14 3.14" forcerange="-25.0 25.0" />
+    <position name="act_joint5" joint="joint5" kp="80.0" kv="8.0" ctrlrange="-1.8 1.8" forcerange="-25.0 25.0" />
+    <position name="act_gripper_joint_left" joint="gripper_joint_left" kp="80.0" kv="8.0" ctrlrange="0.0 0.025" forcerange="-20.0 20.0" />
+    <position name="act_gripper_joint_right" joint="gripper_joint_right" kp="80.0" kv="8.0" ctrlrange="0.0 0.025" forcerange="-20.0 20.0" />
+  </actuator>
+</mujoco>
