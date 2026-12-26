@@ -1,7 +1,3 @@
-'''
-converting urdf to mjcf
-'''
-
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,6 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 URDF_PKG = REPO_ROOT / "urdf"
 XACRO_PATH = URDF_PKG / "urdf" / "arm6dof.urdf.xacro"
 OUT_XML = Path(__file__).resolve().parent / "assets" / "arm.xml"
+SCENE_XML = Path(__file__).resolve().parent / "assets" / "scene.xml"
 
 ARM_ACTUATORS = [
     ("joint1", (-3.14, 3.14), 250.0, 25.0, 80.0),
@@ -320,6 +317,67 @@ def install_pads_and_wrist_cam(xml_path: Path) -> None:
     tree.write(xml_path, encoding="utf-8", xml_declaration=True)
 
 
+def get_base_z_min(xml_path: Path) -> float:
+    model = mujoco.MjModel.from_xml_path(str(xml_path))
+    data = mujoco.MjData(model)
+    data.qpos[:] = 0.0
+    mujoco.mj_forward(model, data)
+
+    j1_body = int(model.jnt_bodyid[model.joint("joint1").id])
+    moving = set()
+    for bid in range(model.nbody):
+        cur = bid
+        while cur > 0:
+            if cur == j1_body:
+                moving.add(bid)
+                break
+            cur = int(model.body_parentid[cur])
+
+    z_vals = []
+    for gid in range(model.ngeom):
+        bid = int(model.geom_bodyid[gid])
+        if bid in moving:
+            continue
+        gtype = int(model.geom_type[gid])
+        if gtype == mujoco.mjtGeom.mjGEOM_MESH:
+            mid = int(model.geom_dataid[gid])
+            adr = int(model.mesh_vertadr[mid])
+            num = int(model.mesh_vertnum[mid])
+            v_loc = model.mesh_vert[adr : adr + num]
+            R_g = data.geom_xmat[gid].reshape(3, 3)
+            p_g = data.geom_xpos[gid]
+            v_world = v_loc @ R_g.T + p_g
+            z_vals.append(float(v_world[:, 2].min()))
+        elif gtype in (mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_CYLINDER):
+            hz = float(model.geom_size[gid, 2 if gtype == mujoco.mjtGeom.mjGEOM_BOX else 1])
+            z_vals.append(float(data.geom_xpos[gid, 2] - hz))
+
+    return min(z_vals) if z_vals else 0.0
+
+
+def align_scene_to_base(scene_path: Path, z_base: float) -> None:
+    if not scene_path.exists():
+        return
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+
+    for body in root.iter("body"):
+        name = body.attrib.get("name", "")
+        if name == "workbench":
+            body.attrib["pos"] = f"0 0 {z_base:.6f}"
+        elif name.startswith("cube_"):
+            parts = body.attrib.get("pos", "0.16 0.16 0.012").split()
+            body.attrib["pos"] = f"{parts[0]} {parts[1]} {z_base + 0.012:.6f}"
+
+    for geom in root.iter("geom"):
+        if geom.attrib.get("name") == "floor":
+            geom.attrib["pos"] = f"0 0 {z_base - 0.74:.6f}"
+
+    ET.indent(tree, space="  ")
+    tree.write(scene_path, encoding="utf-8", xml_declaration=True)
+    print(f"[con_mjcf] Aligned workbench flush to base_link bottom Z = {z_base * 1000.0:.2f} mm")
+
+
 def verify_against_custom_kin(xml_path: Path) -> None:
     from custom_kin.fk import compute_fk
 
@@ -364,6 +422,8 @@ def main() -> None:
 
     add_core_elements(OUT_XML, mesh_dir)
     install_pads_and_wrist_cam(OUT_XML)
+    z_base = get_base_z_min(OUT_XML)
+    align_scene_to_base(SCENE_XML, z_base)
     verify_against_custom_kin(OUT_XML)
     print(f"\nSaved clean MJCF with pads + wrist_cam -> {OUT_XML}")
 
