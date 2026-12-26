@@ -223,7 +223,7 @@ def install_pads_and_wrist_cam(xml_path: Path) -> None:
                 "condim": "3",
                 "solimp": "0.85 0.95 0.003",
                 "solref": "0.025 1",
-                "rgba": "0.15 0.80 0.85 0.45",
+                "rgba": "0.15 0.16 0.18 0.30",
             },
         )
 
