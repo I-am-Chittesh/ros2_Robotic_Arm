@@ -1,3 +1,7 @@
+'''
+converting urdf to mjcf
+'''
+
 from pathlib import Path
 import subprocess
 import tempfile
@@ -101,12 +105,12 @@ def add_core_elements(xml_path: Path, mesh_dir: Path) -> None:
 
     ee_body = next((b for b in root.iter("body") if b.attrib.get("name") == "ee_link"), None)
     if ee_body is not None:
-        ET.SubElement(ee_body, "site", {"name": "ee_site", "pos": "0 0 0", "size": "0.006", "rgba": "1 0.2 0.2 1"})
+        ET.SubElement(ee_body, "site", {"name": "ee_site", "pos": "0 0 0", "size": "0.005", "rgba": "1 0.2 0.2 0.8"})
     else:
         link6 = next((b for b in root.iter("body") if b.attrib.get("name") == "link6"), None)
         if link6 is None:
             raise RuntimeError("Could not find ee_link or link6 body in exported MJCF.")
-        ET.SubElement(link6, "site", {"name": "ee_site", "pos": "0 0 -0.05", "size": "0.006", "rgba": "1 0.2 0.2 1"})
+        ET.SubElement(link6, "site", {"name": "ee_site", "pos": "0 0 -0.05", "size": "0.005", "rgba": "1 0.2 0.2 0.8"})
 
     act_elem = root.find("actuator")
     if act_elem is not None:
@@ -131,7 +135,7 @@ def add_core_elements(xml_path: Path, mesh_dir: Path) -> None:
     tree.write(xml_path, encoding="utf-8", xml_declaration=True)
 
 
-def install_clean_gripper_pads(xml_path: Path) -> None:
+def install_pads_and_wrist_cam(xml_path: Path) -> None:
     model = mujoco.MjModel.from_xml_path(str(xml_path))
     data = mujoco.MjData(model)
     data.qpos[:] = 0.0
@@ -164,9 +168,11 @@ def install_clean_gripper_pads(xml_path: Path) -> None:
     z_max, z_min = float(all_v[:, 2].max()), float(all_v[:, 2].min())
     hz = 0.011
     if abs(z_max) >= abs(z_min):
+        z_dir = 1.0
         z_pad = z_max - hz
         tip_slice = lambda v: v[v[:, 2] > z_max - 0.024]
     else:
+        z_dir = -1.0
         z_pad = z_min + hz
         tip_slice = lambda v: v[v[:, 2] < z_min + 0.024]
 
@@ -224,6 +230,92 @@ def install_clean_gripper_pads(xml_path: Path) -> None:
             },
         )
 
+    cam_body_name = "ee_link" if any(b.attrib.get("name") == "ee_link" for b in root.iter("body")) else "link6"
+    cam_body = next(b for b in root.iter("body") if b.attrib.get("name") == cam_body_name)
+    cbid = model.body(cam_body_name).id
+    p_cb = data.xpos[cbid]
+    R_cb = data.xmat[cbid].reshape(3, 3)
+
+    y_sign = 1.0 if R_ee[2, 1] >= 0.0 else -1.0
+    p_cam_ee = np.array([0.0, y_sign * 0.036, -0.006 * z_dir], dtype=float)
+    p_look_ee = np.array([0.0, 0.0, 0.24 * z_dir], dtype=float)
+    fwd_ee = p_look_ee - p_cam_ee
+    fwd_ee /= np.linalg.norm(fwd_ee)
+
+    z_cam_ee = -fwd_ee
+    up_hint = np.array([0.0, y_sign, 0.0], dtype=float)
+    x_cam_ee = np.cross(up_hint, z_cam_ee)
+    x_cam_ee /= np.linalg.norm(x_cam_ee)
+    y_cam_ee = np.cross(z_cam_ee, x_cam_ee)
+    R_cam_ee = np.column_stack([x_cam_ee, y_cam_ee, z_cam_ee])
+
+    def to_body(p_local: np.ndarray, R_local: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        p_w = p_ee + R_ee @ p_local
+        R_w = R_ee @ R_local
+        p_b = R_cb.T @ (p_w - p_cb)
+        R_b = R_cb.T @ R_w
+        q = np.zeros(4, dtype=float)
+        mujoco.mju_mat2Quat(q, R_b.flatten())
+        return p_b, q
+
+    p_mount_b, q_mount_b = to_body(np.array([0.0, y_sign * 0.022, -0.008 * z_dir]), np.eye(3))
+    p_box_b, q_box_b = to_body(p_cam_ee, R_cam_ee)
+    p_lens_b, q_lens_b = to_body(p_cam_ee + fwd_ee * 0.008, R_cam_ee)
+    p_opt_b, q_opt_b = to_body(p_cam_ee + fwd_ee * 0.011, R_cam_ee)
+
+    ET.SubElement(
+        cam_body,
+        "geom",
+        {
+            "name": "wrist_cam_mount",
+            "type": "box",
+            "pos": f"{p_mount_b[0]:.6f} {p_mount_b[1]:.6f} {p_mount_b[2]:.6f}",
+            "quat": f"{q_mount_b[0]:.6f} {q_mount_b[1]:.6f} {q_mount_b[2]:.6f} {q_mount_b[3]:.6f}",
+            "size": "0.008 0.012 0.005",
+            "contype": "0",
+            "conaffinity": "0",
+            "rgba": "0.18 0.20 0.23 1",
+        },
+    )
+    ET.SubElement(
+        cam_body,
+        "geom",
+        {
+            "name": "wrist_cam_body",
+            "type": "box",
+            "pos": f"{p_box_b[0]:.6f} {p_box_b[1]:.6f} {p_box_b[2]:.6f}",
+            "quat": f"{q_box_b[0]:.6f} {q_box_b[1]:.6f} {q_box_b[2]:.6f} {q_box_b[3]:.6f}",
+            "size": "0.021 0.007 0.007",
+            "contype": "0",
+            "conaffinity": "0",
+            "rgba": "0.10 0.12 0.15 1",
+        },
+    )
+    ET.SubElement(
+        cam_body,
+        "geom",
+        {
+            "name": "wrist_cam_lens",
+            "type": "cylinder",
+            "pos": f"{p_lens_b[0]:.6f} {p_lens_b[1]:.6f} {p_lens_b[2]:.6f}",
+            "quat": f"{q_lens_b[0]:.6f} {q_lens_b[1]:.6f} {q_lens_b[2]:.6f} {q_lens_b[3]:.6f}",
+            "size": "0.0045 0.002",
+            "contype": "0",
+            "conaffinity": "0",
+            "rgba": "0.05 0.55 0.85 1",
+        },
+    )
+    ET.SubElement(
+        cam_body,
+        "camera",
+        {
+            "name": "wrist_cam",
+            "pos": f"{p_opt_b[0]:.6f} {p_opt_b[1]:.6f} {p_opt_b[2]:.6f}",
+            "quat": f"{q_opt_b[0]:.6f} {q_opt_b[1]:.6f} {q_opt_b[2]:.6f} {q_opt_b[3]:.6f}",
+            "fovy": "62",
+        },
+    )
+
     ET.indent(tree, space="  ")
     tree.write(xml_path, encoding="utf-8", xml_declaration=True)
 
@@ -244,7 +336,7 @@ def verify_against_custom_kin(xml_path: Path) -> None:
         np.array([-1.2, 0.5, -1.1, -0.7, -0.6]),
     ]
 
-    print(f"\nLoaded {xml_path.name}: njnt={model.njnt}, nu={model.nu}, nbody={model.nbody}")
+    print(f"\nLoaded {xml_path.name}: njnt={model.njnt}, nu={model.nu}, nbody={model.nbody}, ncam={model.ncam}")
     for q in test_poses:
         data.qpos[:] = 0.0
         for idx, val in zip(qpos_ids, q):
@@ -271,9 +363,9 @@ def main() -> None:
         tmp_path.unlink(missing_ok=True)
 
     add_core_elements(OUT_XML, mesh_dir)
-    install_clean_gripper_pads(OUT_XML)
+    install_pads_and_wrist_cam(OUT_XML)
     verify_against_custom_kin(OUT_XML)
-    print(f"\nSaved clean MJCF with box finger pads -> {OUT_XML}")
+    print(f"\nSaved clean MJCF with pads + wrist_cam -> {OUT_XML}")
 
 
 if __name__ == "__main__":
