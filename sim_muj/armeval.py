@@ -18,8 +18,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["classical", "residual", "pure_rl"], default="residual")
     parser.add_argument("--model", type=Path, default=None)
-    parser.add_argument("--color", choices=["red", "green", "blue"], default="red")
-    parser.add_argument("--episodes", type=int, default=10)
+    parser.add_argument("--color", choices=["all", "red", "green", "blue"], default="all")
+    parser.add_argument("--episodes", type=int, default=30)
     parser.add_argument("--domain-rand", action="store_true")
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--video", type=Path, default=None)
@@ -56,13 +56,17 @@ def main() -> None:
             (640, 480),
         )
 
+    colors = ("red", "green", "blue")
+    per_color = {c: [] for c in colors}
     successes = []
     rewards = []
     steps_list = []
     goal_errs_mm = []
 
     for ep in range(args.episodes):
-        obs, _ = env.reset(seed=args.seed + ep)
+        opts = {"color": colors[ep % 3]} if args.color == "all" else None
+        obs, reset_info = env.reset(seed=args.seed + ep, options=opts)
+        active_c = reset_info["color"]
         done = False
         ep_r = 0.0
         ep_steps = 0
@@ -88,12 +92,13 @@ def main() -> None:
         ok = bool(info.get("is_success", False))
         goal_mm = float(info.get("dist_cube_goal", 0.0)) * 1000.0
         successes.append(ok)
+        per_color[active_c].append(ok)
         rewards.append(ep_r)
         steps_list.append(ep_steps)
         goal_errs_mm.append(goal_mm)
         print(
-            f"Ep {ep + 1:2d}/{args.episodes} | ok={str(ok):5s} | "
-            f"reward={ep_r:7.2f} | steps={ep_steps:3d} | goal_err={goal_mm:5.1f} mm"
+            f"Ep {ep + 1:2d}/{args.episodes} [{active_c:5s}] | ok={str(ok):5s} | "
+            f"reward={ep_r:6.2f} | steps={ep_steps:3d} | goal_err={goal_mm:5.1f} mm"
         )
 
     if writer is not None:
@@ -103,6 +108,9 @@ def main() -> None:
     print("\n=== Evaluation Summary ===")
     print(f"  Mode         : {args.mode} ({'domain_rand' if args.domain_rand else 'clean'})")
     print(f"  Success Rate : {100.0 * np.mean(successes):.1f}% ({sum(successes)}/{args.episodes})")
+    for c in colors:
+        if per_color[c]:
+            print(f"    - {c:5s}    : {100.0 * np.mean(per_color[c]):5.1f}% ({sum(per_color[c])}/{len(per_color[c])})")
     print(f"  Mean Reward  : {np.mean(rewards):.2f}")
     print(f"  Mean Steps   : {np.mean(steps_list):.1f}")
     print(f"  Mean Goal Err: {np.mean(goal_errs_mm):.1f} mm")
