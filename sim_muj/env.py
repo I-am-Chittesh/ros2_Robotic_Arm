@@ -1,4 +1,6 @@
 '''sets down the env for the robotic arm in mujoco simulator'''
+
+
 from collections import deque
 import os
 from pathlib import Path
@@ -20,12 +22,7 @@ from custom_kin.fk import compute_fk, compute_jacobian
 
 
 SCENE_XML = Path(__file__).resolve().parent / "assets" / "scene.xml"
-
-ZONE_TARGETS = {
-    "red": np.array([0.14, 0.19, 0.014], dtype=float),
-    "green": np.array([0.14, -0.19, 0.014], dtype=float),
-    "blue": np.array([-0.10, 0.21, 0.014], dtype=float),
-}
+COLORS = ("red", "green", "blue", "yellow")
 
 
 class ArmPickEnv(gym.Env):
@@ -36,7 +33,8 @@ class ArmPickEnv(gym.Env):
         mode: str = "residual",
         target_color: str = "all",
         domain_rand: bool = False,
-        max_steps: int = 240,
+        variable_size: bool = True,
+        max_steps: int = 300,
         render_mode: str | None = None,
     ) -> None:
         super().__init__()
@@ -44,12 +42,16 @@ class ArmPickEnv(gym.Env):
         self.target_color = target_color
         self.active_color = "red" if target_color == "all" else target_color
         self.domain_rand = domain_rand
+        self.variable_size = variable_size
         self.max_steps = max_steps
         self.render_mode = render_mode
         self.n_substeps = 20
 
         self.model = mujoco.MjModel.from_xml_path(str(SCENE_XML))
         self.data = mujoco.MjData(self.model)
+        mujoco.mj_forward(self.model, self.data)
+
+        self.table_z = float(self.data.xpos[self.model.body("workbench").id][2])
 
         self.arm_qpos_ids = [self.model.joint(j).qposadr[0] for j in ACTIVE_JOINTS]
         self.arm_dof_ids = [self.model.joint(j).dofadr[0] for j in ACTIVE_JOINTS]
@@ -63,7 +65,7 @@ class ArmPickEnv(gym.Env):
         self.pad_l_id = self.model.geom("pad_left").id
         self.pad_r_id = self.model.geom("pad_right").id
 
-        self.cube_names = ("red", "green", "blue")
+        self.cube_names = COLORS
         self.cube_qpos_ids = {
             c: self.model.joint(f"cube_{c}_free").qposadr[0] for c in self.cube_names
         }
@@ -76,6 +78,11 @@ class ArmPickEnv(gym.Env):
         self.cube_geom_ids = {
             c: self.model.geom(f"cube_{c}_geom").id for c in self.cube_names
         }
+        self.zone_targets = {}
+        for c in self.cube_names:
+            bid = self.model.body(f"bin_{c}").id
+            bx, by = float(self.data.xpos[bid][0]), float(self.data.xpos[bid][1])
+            self.zone_targets[c] = np.array([bx, by, self.table_z + 0.015], dtype=float)
 
         self.base_masses = self.model.body_mass.copy()
         self.base_inertias = self.model.body_inertia.copy()
@@ -83,6 +90,10 @@ class ArmPickEnv(gym.Env):
         self.base_damping = self.model.dof_damping.copy()
         self.base_gainprm = self.model.actuator_gainprm.copy()
         self.base_biasprm = self.model.actuator_biasprm.copy()
+        self.base_geom_size = self.model.geom_size.copy()
+        self.base_geom_rbound = self.model.geom_rbound.copy()
+
+        self.cube_half_sizes = {c: 0.012 for c in self.cube_names}
 
         self.grip_open = 0.025
         self.grip_closed = 0.000
@@ -97,7 +108,7 @@ class ArmPickEnv(gym.Env):
         self.phase_timer = 0
         self.close_timer = 0
         self.lifted = False
-        self.grasp_xy = np.array([0.22, 0.0], dtype=float)
+        self.grasp_xy = np.array([0.20, 0.0], dtype=float)
         self.prev_action = np.zeros(6, dtype=float)
         self.cmd_delay = 0
         self.cmd_queue = deque()
@@ -146,7 +157,8 @@ class ArmPickEnv(gym.Env):
         print(
             f"[ArmPickEnv] Pads calibrated: open={self.grip_open:.3f} (gap={open_gap*1000:.1f} mm) | "
             f"closed={self.grip_closed:.3f} (gap={closed_gap*1000:.1f} mm) | "
-            f"pinch_offset_ee={np.round(self.tip_offset_ee*1000, 1).tolist()} mm"
+            f"pinch_offset_ee={np.round(self.tip_offset_ee*1000, 1).tolist()} mm | "
+            f"table_z={self.table_z*1000:.1f} mm"
         )
 
     def _get_arm_q(self) -> np.ndarray:
@@ -163,7 +175,7 @@ class ArmPickEnv(gym.Env):
         if self.obs_noise_std > 0.0:
             noise = self.np_random.normal(0.0, self.obs_noise_std, size=3)
             pos = pos + noise
-            pos[2] = max(0.010, pos[2])
+            pos[2] = max(self.table_z + 0.008, pos[2])
         return pos
 
     def _get_cube_speed(self, color: str) -> float:
@@ -181,71 +193,100 @@ class ArmPickEnv(gym.Env):
         self.data.qpos[idx + 3 : idx + 7] = [1.0, 0.0, 0.0, 0.0]
 
     def _sample_cube_positions(self) -> dict[str, np.ndarray]:
+        bin_xy = [self.zone_targets[c][:2] for c in self.cube_names]
         placed = []
-        for _ in self.cube_names:
-            for _ in range(50):
-                xy = np.array(
-                    [
-                        self.np_random.uniform(0.18, 0.26),
-                        self.np_random.uniform(-0.11, 0.11),
-                    ],
-                    dtype=float,
-                )
-                if all(np.linalg.norm(xy - p[:2]) >= 0.068 for p in placed):
-                    placed.append(np.array([xy[0], xy[1], 0.012], dtype=float))
-                    break
+        fallback_angles = [0.78, -0.78, -2.35, 2.35]
+
+        for i, c in enumerate(self.cube_names):
+            hs = self.cube_half_sizes[c]
+            z_spawn = self.table_z + hs + 0.0005
+            for _ in range(80):
+                r = float(self.np_random.uniform(0.185, 0.255))
+                th = float(self.np_random.uniform(-2.95, 2.95))
+                xy = np.array([r * np.cos(th), r * np.sin(th)], dtype=float)
+                if any(np.linalg.norm(xy - b) < 0.095 for b in bin_xy):
+                    continue
+                if any(np.linalg.norm(xy - p[:2]) < 0.072 for p in placed):
+                    continue
+                placed.append(np.array([xy[0], xy[1], z_spawn], dtype=float))
+                break
             else:
-                fallback_y = -0.10 + 0.10 * len(placed)
-                placed.append(np.array([0.22, fallback_y, 0.012], dtype=float))
+                th = fallback_angles[i % len(fallback_angles)]
+                placed.append(np.array([0.22 * np.cos(th), 0.22 * np.sin(th), z_spawn], dtype=float))
+
         return {c: p for c, p in zip(self.cube_names, placed)}
 
-    def _apply_domain_randomization(self) -> None:
+    def _apply_randomization(self) -> None:
         self.model.body_mass[:] = self.base_masses
         self.model.body_inertia[:] = self.base_inertias
         self.model.geom_friction[:] = self.base_frictions
         self.model.dof_damping[:] = self.base_damping
         self.model.actuator_gainprm[:] = self.base_gainprm
         self.model.actuator_biasprm[:] = self.base_biasprm
+        self.model.geom_size[:] = self.base_geom_size
+        self.model.geom_rbound[:] = self.base_geom_rbound
         self.cmd_delay = 0
         self.obs_noise_std = 0.0
-
-        if not self.domain_rand:
-            mujoco.mj_setConst(self.model, self.data)
-            return
-
-        payload = float(self.np_random.uniform(0.15, 0.45))
-        m0 = float(self.base_masses[self.link6_id])
-        m_scale = (m0 + payload) / max(m0, 1e-6)
-        self.model.body_mass[self.link6_id] = m0 + payload
-        self.model.body_inertia[self.link6_id] = self.base_inertias[self.link6_id] * m_scale
-
-        for aid in self.arm_act_ids:
-            kp_scale = float(self.np_random.uniform(0.35, 0.85))
-            kv_scale = float(self.np_random.uniform(0.55, 1.25))
-            self.model.actuator_gainprm[aid, 0] = self.base_gainprm[aid, 0] * kp_scale
-            self.model.actuator_biasprm[aid, 1] = self.base_biasprm[aid, 1] * kp_scale
-            self.model.actuator_biasprm[aid, 2] = self.base_biasprm[aid, 2] * kv_scale
 
         for c in self.cube_names:
             bid = self.cube_body_ids[c]
             gid = self.cube_geom_ids[c]
-            scale = float(self.np_random.uniform(0.6, 2.2))
-            self.model.body_mass[bid] = self.base_masses[bid] * scale
-            self.model.body_inertia[bid] = self.base_inertias[bid] * scale
-            self.model.geom_friction[gid, 0] = float(self.np_random.uniform(0.7, 1.8))
+            edge = float(self.np_random.uniform(0.018, 0.034)) if self.variable_size else 0.024
+            hs = 0.5 * edge
+            self.cube_half_sizes[c] = hs
+            self.model.geom_size[gid] = [hs, hs, hs]
+            self.model.geom_rbound[gid] = float(np.sqrt(3.0) * hs)
 
-        for dof_id in self.arm_dof_ids:
-            self.model.dof_damping[dof_id] = self.base_damping[dof_id] * float(
-                self.np_random.uniform(0.7, 1.8)
-            )
+            size_mass_scale = (edge / 0.024) ** 2
+            dr_mass_scale = float(self.np_random.uniform(0.65, 1.8)) if self.domain_rand else 1.0
+            m = float(self.base_masses[bid]) * size_mass_scale * dr_mass_scale
+            inertia_val = (1.0 / 6.0) * m * (edge ** 2)
+            self.model.body_mass[bid] = m
+            self.model.body_inertia[bid] = [inertia_val, inertia_val, inertia_val]
+            if self.domain_rand:
+                self.model.geom_friction[gid, 0] = float(self.np_random.uniform(0.75, 1.8))
 
-        self.cmd_delay = int(self.np_random.integers(0, 3))
-        self.obs_noise_std = 0.0025
+        if self.domain_rand:
+            payload = float(self.np_random.uniform(0.15, 0.45))
+            m0 = float(self.base_masses[self.link6_id])
+            m_scale = (m0 + payload) / max(m0, 1e-6)
+            self.model.body_mass[self.link6_id] = m0 + payload
+            self.model.body_inertia[self.link6_id] = self.base_inertias[self.link6_id] * m_scale
+
+            for aid in self.arm_act_ids:
+                kp_scale = float(self.np_random.uniform(0.35, 0.85))
+                kv_scale = float(self.np_random.uniform(0.55, 1.25))
+                self.model.actuator_gainprm[aid, 0] = self.base_gainprm[aid, 0] * kp_scale
+                self.model.actuator_biasprm[aid, 1] = self.base_biasprm[aid, 1] * kp_scale
+                self.model.actuator_biasprm[aid, 2] = self.base_biasprm[aid, 2] * kv_scale
+
+            for dof_id in self.arm_dof_ids:
+                self.model.dof_damping[dof_id] = self.base_damping[dof_id] * float(
+                    self.np_random.uniform(0.7, 1.8)
+                )
+
+            self.cmd_delay = int(self.np_random.integers(0, 3))
+            self.obs_noise_std = 0.0025
+
         mujoco.mj_setConst(self.model, self.data)
 
     def _set_phase(self, new_phase: int) -> None:
         self.phase = new_phase
         self.phase_timer = 0
+
+    def _arc_waypoint(
+        self, p_cur: np.ndarray, tgt_xy: np.ndarray, z_cruise: float, max_dth: float = 0.45
+    ) -> tuple[np.ndarray, float]:
+        th_cur = float(np.arctan2(p_cur[1], p_cur[0]))
+        th_tgt = float(np.arctan2(tgt_xy[1], tgt_xy[0]))
+        if abs(th_tgt) > 3.04:
+            th_tgt = 3.06 if th_cur >= 0.0 else -3.06
+        dth = th_tgt - th_cur
+        th_next = th_cur + float(np.clip(dth, -max_dth, max_dth))
+        r_tgt = float(np.linalg.norm(tgt_xy))
+        r_cur = float(np.linalg.norm(p_cur[:2]))
+        r_next = float(np.clip(0.5 * (r_cur + r_tgt), 0.20, 0.25))
+        return np.array([r_next * np.cos(th_next), r_next * np.sin(th_next), z_cruise], dtype=float), abs(dth)
 
     def _nominal_controller(
         self, q: np.ndarray, cube_pos: np.ndarray, goal_pos: np.ndarray
@@ -257,25 +298,31 @@ class ArmPickEnv(gym.Env):
         p_pinch = p_ee + r_tip
         z_tool = R_ee @ self.approach_dir_ee
 
+        hs = self.cube_half_sizes[self.active_color]
         xy_dist = float(np.linalg.norm(p_pinch[:2] - cube_pos[:2]))
         pinch_cube_dist = float(np.linalg.norm(p_pinch - cube_pos))
         goal_xy_dist = float(np.linalg.norm(cube_pos[:2] - goal_pos[:2]))
 
         self.phase_timer += 1
         w_ori = 0.12
+        z_cruise = self.table_z + 0.125
 
         if self.phase == 0:
-            p_des = cube_pos + np.array([0.0, 0.0, 0.065])
             grip_des = self.grip_open
-            aligned = xy_dist < 0.009 and abs(p_pinch[2] - p_des[2]) < 0.020 and z_tool[2] < -0.80
-            timed_ready = self.phase_timer > 50 and xy_dist < 0.015
-            if aligned or timed_ready:
-                self._set_phase(1)
-                self.close_timer = 0
-                self.lifted = False
+            arc_pt, ang_err = self._arc_waypoint(p_pinch, cube_pos[:2], z_cruise)
+            if ang_err > 0.35:
+                p_des = arc_pt
+            else:
+                p_des = cube_pos + np.array([0.0, 0.0, hs + 0.055])
+                aligned = xy_dist < 0.008 and abs(p_pinch[2] - p_des[2]) < 0.020 and z_tool[2] < -0.78
+                timed_ready = self.phase_timer > 65 and xy_dist < 0.013
+                if aligned or timed_ready:
+                    self._set_phase(1)
+                    self.close_timer = 0
+                    self.lifted = False
         elif self.phase == 1:
-            p_des = np.array([cube_pos[0], cube_pos[1], max(cube_pos[2] + 0.002, 0.014)])
-            at_cube = xy_dist < 0.012 and abs(p_pinch[2] - p_des[2]) < 0.012
+            p_des = np.array([cube_pos[0], cube_pos[1], max(cube_pos[2] + 0.002, self.table_z + hs + 0.002)])
+            at_cube = xy_dist < 0.011 and abs(p_pinch[2] - p_des[2]) < 0.012
             if at_cube or self.close_timer > 0:
                 grip_des = self.grip_closed
                 self.close_timer += 1
@@ -290,22 +337,29 @@ class ArmPickEnv(gym.Env):
         elif self.phase == 2:
             grip_des = self.grip_closed
             w_ori = 0.06
-            if pinch_cube_dist > 0.065 or (not self.lifted and self.phase_timer > 30 and cube_pos[2] < 0.025):
+            if pinch_cube_dist > 0.068 or (
+                not self.lifted and self.phase_timer > 32 and cube_pos[2] < self.table_z + hs + 0.015
+            ):
                 self._set_phase(0)
                 self.lifted = False
-                p_des = cube_pos + np.array([0.0, 0.0, 0.065])
+                p_des = cube_pos + np.array([0.0, 0.0, hs + 0.060])
                 grip_des = self.grip_open
             elif not self.lifted:
-                p_des = np.array([self.grasp_xy[0], self.grasp_xy[1], 0.105])
-                if cube_pos[2] > 0.055:
+                p_des = np.array([self.grasp_xy[0], self.grasp_xy[1], z_cruise])
+                if cube_pos[2] > self.table_z + hs + 0.055:
                     self.lifted = True
             else:
-                p_des = goal_pos + np.array([0.0, 0.0, 0.085])
-                if goal_xy_dist < 0.024:
-                    self._set_phase(3)
+                arc_pt, ang_err = self._arc_waypoint(p_pinch, goal_pos[:2], z_cruise)
+                if ang_err > 0.35:
+                    p_des = arc_pt
+                else:
+                    p_des = np.array([goal_pos[0], goal_pos[1], self.table_z + 0.095])
+                    if goal_xy_dist < 0.022:
+                        self._set_phase(3)
         else:
-            p_des = goal_pos + np.array([0.0, 0.0, 0.015])
-            grip_des = self.grip_open if (cube_pos[2] < 0.028 or self.phase_timer > 22) else self.grip_closed
+            p_des = np.array([goal_pos[0], goal_pos[1], self.table_z + hs + 0.028])
+            ready_drop = cube_pos[2] < self.table_z + hs + 0.042 or self.phase_timer > 22
+            grip_des = self.grip_open if ready_drop else self.grip_closed
 
         self.last_debug = {
             "xy_mm": xy_dist * 1000.0,
@@ -315,8 +369,8 @@ class ArmPickEnv(gym.Env):
 
         err_pos = p_des - p_pinch
         pos_norm = float(np.linalg.norm(err_pos))
-        if pos_norm > 0.030:
-            err_pos = err_pos * (0.030 / pos_norm)
+        if pos_norm > 0.032:
+            err_pos = err_pos * (0.032 / pos_norm)
 
         z_des = np.array([0.0, 0.0, -1.0])
         if float(np.dot(z_tool, z_des)) < -0.95:
@@ -336,8 +390,8 @@ class ArmPickEnv(gym.Env):
             J_task.T @ e_task,
         )
         dq_norm = float(np.linalg.norm(dq))
-        if dq_norm > 0.10:
-            dq = dq * (0.10 / dq_norm)
+        if dq_norm > 0.11:
+            dq = dq * (0.11 / dq_norm)
         return dq, grip_des
 
     def _get_obs(self, cube_obs_pos: np.ndarray | None = None) -> np.ndarray:
@@ -346,18 +400,19 @@ class ArmPickEnv(gym.Env):
         grip = np.array([self.data.qpos[i] for i in self.grip_qpos_ids], dtype=float)
         p_pinch = self._get_pinch_pos()
         cube_pos = self._get_cube_obs_pos(self.active_color) if cube_obs_pos is None else cube_obs_pos
-        goal_pos = ZONE_TARGETS[self.active_color]
+        goal_pos = self.zone_targets[self.active_color]
         phase_oh = np.zeros(4, dtype=float)
         phase_oh[min(self.phase, 3)] = 1.0
+        p_pinch_rel = p_pinch - np.array([0.0, 0.0, self.table_z])
         return np.concatenate(
             [
                 q,
                 qd,
                 grip,
-                p_pinch,
+                p_pinch_rel,
                 cube_pos - p_pinch,
                 goal_pos - cube_pos,
-                [cube_pos[2]],
+                [cube_pos[2] - self.table_z],
                 phase_oh,
                 self.prev_action,
             ]
@@ -372,7 +427,7 @@ class ArmPickEnv(gym.Env):
         else:
             self.active_color = self.target_color
 
-        self._apply_domain_randomization()
+        self._apply_randomization()
         mujoco.mj_resetData(self.model, self.data)
 
         for idx, val in zip(self.arm_qpos_ids, self.q_init):
@@ -401,22 +456,26 @@ class ArmPickEnv(gym.Env):
         self.lifted = False
         self.prev_action = np.zeros(6, dtype=float)
 
+        hs = self.cube_half_sizes[self.active_color]
         p_pinch = self._get_pinch_pos()
         cube_true = self._get_cube_pos(self.active_color)
-        goal_pos = ZONE_TARGETS[self.active_color]
+        goal_pos = self.zone_targets[self.active_color]
         self.prev_dist_pinch_cube = float(np.linalg.norm(p_pinch - cube_true))
-        self.prev_lift = float(np.clip((cube_true[2] - 0.012) / 0.08, 0.0, 1.0))
+        self.prev_lift = float(np.clip((cube_true[2] - (self.table_z + hs)) / 0.08, 0.0, 1.0))
         self.prev_dist_cube_goal = float(np.linalg.norm(cube_true[:2] - goal_pos[:2]))
 
         if self.render_mode == "human":
             self.render()
-        return self._get_obs(), {"color": self.active_color}
+        return self._get_obs(), {
+            "color": self.active_color,
+            "cube_size_mm": 2000.0 * hs,
+        }
 
     def step(self, action: np.ndarray):
         action = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
         q = self._get_arm_q()
         cube_obs = self._get_cube_obs_pos(self.active_color)
-        goal_pos = ZONE_TARGETS[self.active_color]
+        goal_pos = self.zone_targets[self.active_color]
 
         if self.mode == "pure_rl":
             dq = action[:5] * 0.18
@@ -450,10 +509,12 @@ class ArmPickEnv(gym.Env):
                 break
 
         self.step_count += 1
+        hs = self.cube_half_sizes[self.active_color]
         if unstable:
             info = {
                 "is_success": False,
                 "color": self.active_color,
+                "cube_size_mm": 2000.0 * hs,
                 "phase": self.phase,
                 "dist_ee_cube": 1.0,
                 "dist_cube_goal": 1.0,
@@ -468,19 +529,24 @@ class ArmPickEnv(gym.Env):
 
         dist_pinch_cube = float(np.linalg.norm(p_pinch - cube_true))
         dist_cube_goal = float(np.linalg.norm(cube_true[:2] - goal_pos[:2]))
-        lift = float(np.clip((cube_true[2] - 0.012) / 0.08, 0.0, 1.0))
+        cube_h = cube_true[2] - (self.table_z + hs)
+        lift = float(np.clip(cube_h / 0.08, 0.0, 1.0))
 
         r_reach = 8.0 * (self.prev_dist_pinch_cube - dist_pinch_cube)
-        r_lift = 15.0 * (lift - self.prev_lift) if dist_pinch_cube < 0.055 else 0.0
-        r_transport = 18.0 * (self.prev_dist_cube_goal - dist_cube_goal) if cube_true[2] > 0.025 else 0.0
+        r_lift = 15.0 * (lift - self.prev_lift) if dist_pinch_cube < 0.060 else 0.0
+        r_transport = 18.0 * (self.prev_dist_cube_goal - dist_cube_goal) if cube_h > 0.015 else 0.0
         r_time = -0.05
         r_act = -0.02 * float(np.sum(action ** 2))
 
         reward = r_reach + r_lift + r_transport + r_time + r_act
 
-        success = bool(dist_cube_goal < 0.040 and cube_true[2] < 0.028 and cube_speed < 0.25)
+        success = bool(
+            dist_cube_goal < 0.036
+            and cube_true[2] < self.table_z + hs + 0.018
+            and cube_speed < 0.25
+        )
         if success:
-            precision_bonus = 30.0 * max(0.0, 1.0 - dist_cube_goal / 0.040)
+            precision_bonus = 30.0 * max(0.0, 1.0 - dist_cube_goal / 0.036)
             reward += 80.0 + precision_bonus
 
         self.prev_dist_pinch_cube = dist_pinch_cube
@@ -492,6 +558,7 @@ class ArmPickEnv(gym.Env):
         info = {
             "is_success": success,
             "color": self.active_color,
+            "cube_size_mm": 2000.0 * hs,
             "phase": self.phase,
             "dist_ee_cube": dist_pinch_cube,
             "dist_cube_goal": dist_cube_goal,
@@ -525,18 +592,19 @@ class ArmPickEnv(gym.Env):
 
 
 if __name__ == "__main__":
-    env = ArmPickEnv(mode="classical", target_color="all", domain_rand=True, render_mode="human")
-    for color in ("red", "green", "blue"):
-        obs, _ = env.reset(seed=0, options={"color": color})
+    env = ArmPickEnv(mode="classical", target_color="all", domain_rand=False, render_mode="human")
+    for idx, color in enumerate(COLORS):
+        obs, reset_info = env.reset(seed=idx, options={"color": color})
         total_r = 0.0
-        for step in range(240):
+        for step in range(300):
             obs, r, term, trunc, info = env.step(np.zeros(6))
             total_r += r
-            time.sleep(0.02)
+            time.sleep(0.015)
             if term or trunc:
                 break
         print(
-            f"color={color:5s} | ok={str(info['is_success']):5s} | steps={step + 1:3d} | "
+            f"color={color:6s} | size={reset_info['cube_size_mm']:4.1f} mm | "
+            f"ok={str(info['is_success']):5s} | steps={step + 1:3d} | "
             f"goal_err={info['dist_cube_goal']*1000:5.1f} mm | reward={total_r:6.2f}"
         )
     time.sleep(1.0)
