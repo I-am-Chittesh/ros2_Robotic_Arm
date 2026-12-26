@@ -1,5 +1,4 @@
 '''sets down the env for the robotic arm in mujoco simulator'''
-
 import os
 from pathlib import Path
 import sys
@@ -36,7 +35,7 @@ class ArmPickEnv(gym.Env):
         mode: str = "residual",
         target_color: str = "red",
         domain_rand: bool = False,
-        max_steps: int = 220,
+        max_steps: int = 240,
         render_mode: str | None = None,
     ) -> None:
         super().__init__()
@@ -75,14 +74,17 @@ class ArmPickEnv(gym.Env):
 
         self.grip_open = 0.025
         self.grip_closed = 0.000
-        self.tip_offset_ee = np.array([0.0, 0.0, 0.08], dtype=float)
+        self.tip_offset_ee = np.array([0.0, 0.0, 0.06], dtype=float)
         self.approach_dir_ee = np.array([0.0, 0.0, 1.0], dtype=float)
         self._calibrate_gripper()
 
         self.q_init = np.array([0.0, -0.15, -0.35, 0.0, 0.45], dtype=float)
+        self.q_ref = self.q_init.copy()
         self.step_count = 0
         self.phase = 0
         self.close_timer = 0
+        self.lifted = False
+        self.last_debug = {"xy_mm": 0.0, "dz_mm": 0.0, "z_dot": 0.0}
         self.viewer = None
         self.renderer = None
 
@@ -217,38 +219,49 @@ class ArmPickEnv(gym.Env):
         if self.phase == 0:
             p_des = cube_pos + np.array([0.0, 0.0, 0.075])
             grip_des = self.grip_open
-            if xy_dist < 0.018 and abs(p_pinch[2] - p_des[2]) < 0.025 and z_tool[2] < -0.80:
+            if xy_dist < 0.022 and abs(p_pinch[2] - p_des[2]) < 0.030 and z_tool[2] < -0.65:
                 self.phase = 1
                 self.close_timer = 0
+                self.lifted = False
         elif self.phase == 1:
             p_des = cube_pos + np.array([0.0, 0.0, 0.002])
-            if pinch_cube_dist < 0.018 or self.close_timer > 0:
+            if (xy_dist < 0.022 and abs(p_pinch[2] - cube_pos[2]) < 0.022) or self.close_timer > 0:
                 grip_des = self.grip_closed
                 self.close_timer += 1
-                if self.close_timer >= 14:
+                if self.close_timer >= 16:
                     self.phase = 2
+                    self.lifted = False
             else:
                 grip_des = self.grip_open
         elif self.phase == 2:
             grip_des = self.grip_closed
-            if pinch_cube_dist > 0.055:
+            if pinch_cube_dist > 0.075:
                 self.phase = 0
+                self.lifted = False
                 p_des = cube_pos + np.array([0.0, 0.0, 0.075])
                 grip_des = self.grip_open
-            elif cube_pos[2] < 0.065 and goal_xy_dist > 0.04:
-                p_des = np.array([cube_pos[0], cube_pos[1], 0.115])
+            elif not self.lifted:
+                p_des = np.array([cube_pos[0], cube_pos[1], 0.120])
+                if cube_pos[2] > 0.070:
+                    self.lifted = True
             else:
-                p_des = goal_pos + np.array([0.0, 0.0, 0.090])
+                p_des = goal_pos + np.array([0.0, 0.0, 0.095])
                 if goal_xy_dist < 0.028:
                     self.phase = 3
         else:
             p_des = goal_pos + np.array([0.0, 0.0, 0.015])
             grip_des = self.grip_open if cube_pos[2] < 0.032 else self.grip_closed
 
+        self.last_debug = {
+            "xy_mm": xy_dist * 1000.0,
+            "dz_mm": (p_pinch[2] - p_des[2]) * 1000.0,
+            "z_dot": float(z_tool[2]),
+        }
+
         err_pos = p_des - p_pinch
         pos_norm = float(np.linalg.norm(err_pos))
-        if pos_norm > 0.035:
-            err_pos = err_pos * (0.035 / pos_norm)
+        if pos_norm > 0.04:
+            err_pos = err_pos * (0.04 / pos_norm)
 
         z_des = np.array([0.0, 0.0, -1.0])
         if float(np.dot(z_tool, z_des)) < -0.95:
@@ -260,17 +273,17 @@ class ArmPickEnv(gym.Env):
         J_pinch = J[:3, :] + np.cross(J[3:, :].T, r_tip).T
         J_w = J[3:, :]
 
-        w_ori = 0.075
+        w_ori = 0.12
         J_task = np.vstack([J_pinch, w_ori * J_w])
         e_task = np.concatenate([err_pos, w_ori * err_ori])
 
         dq = np.linalg.solve(
-            J_task.T @ J_task + (0.04 ** 2) * np.eye(NUM_DOF),
+            J_task.T @ J_task + (0.03 ** 2) * np.eye(NUM_DOF),
             J_task.T @ e_task,
         )
         dq_norm = float(np.linalg.norm(dq))
-        if dq_norm > 0.18:
-            dq = dq * (0.18 / dq_norm)
+        if dq_norm > 0.16:
+            dq = dq * (0.16 / dq_norm)
         return dq, grip_des
 
     def _get_obs(self) -> np.ndarray:
@@ -294,7 +307,8 @@ class ArmPickEnv(gym.Env):
         for idx in self.grip_qpos_ids:
             self.data.qpos[idx] = self.grip_open
 
-        self.data.ctrl[:5] = self.q_init
+        self.q_ref = self.q_init.copy()
+        self.data.ctrl[:5] = self.q_ref
         self.data.ctrl[5:7] = self.grip_open
 
         rx = self.np_random.uniform(0.19, 0.26)
@@ -312,6 +326,7 @@ class ArmPickEnv(gym.Env):
         self.step_count = 0
         self.phase = 0
         self.close_timer = 0
+        self.lifted = False
 
         if self.render_mode == "human":
             self.render()
@@ -325,6 +340,7 @@ class ArmPickEnv(gym.Env):
 
         if self.mode == "pure_rl":
             dq = action[:5] * 0.22
+            q_cmd = np.clip(q + dq, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
             grip_cmd = 0.5 * (action[5] + 1.0) * 0.025
         else:
             dq_base, grip_nom = self._nominal_controller(q, cube_pos, goal_pos)
@@ -334,8 +350,10 @@ class ArmPickEnv(gym.Env):
             else:
                 dq = dq_base + action[:5] * 0.10
                 grip_cmd = float(np.clip(grip_nom + action[5] * 0.012, 0.0, 0.025))
+            self.q_ref = np.clip(self.q_ref + dq, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
+            self.q_ref = np.clip(self.q_ref, q - 0.30, q + 0.30)
+            q_cmd = self.q_ref
 
-        q_cmd = np.clip(q + dq, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
         self.data.ctrl[:5] = q_cmd
         self.data.ctrl[5:7] = grip_cmd
 
@@ -370,6 +388,7 @@ class ArmPickEnv(gym.Env):
             "dist_ee_cube": dist_pinch_cube,
             "dist_cube_goal": dist_cube_goal,
             "cube_z": float(cube_pos[2]),
+            **self.last_debug,
         }
 
         if self.render_mode == "human":
@@ -401,15 +420,15 @@ if __name__ == "__main__":
     env = ArmPickEnv(mode="classical", target_color="red", render_mode="human")
     obs, _ = env.reset(seed=0)
     total_r = 0.0
-    for step in range(220):
+    for step in range(240):
         obs, r, term, trunc, info = env.step(np.zeros(6))
         total_r += r
         time.sleep(0.03)
         if step % 20 == 0 or term:
             print(
-                f"step={step:3d} | phase={info['phase']} | pinch_cube={info['dist_ee_cube']*1000:5.1f} mm | "
-                f"cube_z={info['cube_z']*1000:5.1f} mm | goal_xy={info['dist_cube_goal']*1000:5.1f} mm | "
-                f"success={info['is_success']}"
+                f"step={step:3d} | ph={info['phase']} | xy={info['xy_mm']:5.1f} | dz={info['dz_mm']:+5.1f} | "
+                f"z_dot={info['z_dot']:+.2f} | cube_z={info['cube_z']*1000:5.1f} mm | "
+                f"goal={info['dist_cube_goal']*1000:5.1f} mm | ok={info['is_success']}"
             )
         if term or trunc:
             break
