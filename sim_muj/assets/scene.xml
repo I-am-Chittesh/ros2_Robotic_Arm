@@ -1,47 +1,81 @@
-<mujoco model="arm6dof_scene">
+<mujoco model="arm6dof_360_arena">
   <include file="arm.xml"/>
 
-  <statistic center="0.15 0 0.22" extent="0.65"/>
+  <statistic center="0 0 0.18" extent="0.80"/>
 
   <visual>
-    <headlight diffuse="0.65 0.65 0.65" ambient="0.35 0.35 0.35" specular="0.1 0.1 0.1"/>
-    <rgba haze="0.15 0.25 0.35 1"/>
-    <global azimuth="135" elevation="-25"/>
+    <headlight diffuse="0.65 0.65 0.65" ambient="0.38 0.38 0.38" specular="0.1 0.1 0.1"/>
+    <rgba haze="0.12 0.18 0.26 1"/>
+    <global azimuth="135" elevation="-28"/>
   </visual>
 
   <asset>
     <texture type="skybox" builtin="gradient" rgb1="0.82 0.88 0.95" rgb2="0.12 0.16 0.22" width="512" height="3072"/>
     <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.22 0.25 0.29" rgb2="0.16 0.19 0.23" markrgb="0.35 0.40 0.46" width="300" height="300"/>
-    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="6 6" reflectance="0.15"/>
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="6 6" reflectance="0.12"/>
   </asset>
 
   <worldbody>
-    <light pos="0.35 -0.45 1.25" dir="-0.25 0.25 -1" directional="true" diffuse="0.85 0.85 0.85"/>
-    <light pos="-0.40 0.50 1.00" dir="0.30 -0.30 -1" diffuse="0.35 0.35 0.35"/>
+    <light pos="0.45 -0.45 1.35" dir="-0.25 0.25 -1" directional="true" diffuse="0.85 0.85 0.85"/>
+    <light pos="-0.45 0.45 1.15" dir="0.25 -0.25 -1" diffuse="0.40 0.40 0.40"/>
 
-    <camera name="overhead_cam" pos="0.16 0.0 0.72" xyaxes="0 -1 0 1 0 0" fovy="55"/>
-    <camera name="side_cam" pos="0.58 -0.45 0.42" xyaxes="0.62 0.78 0 -0.26 0.21 0.94" fovy="48"/>
+    <camera name="side_cam" pos="0.58 -0.55 0.46" xyaxes="0.69 0.72 0 -0.34 0.33 0.88" fovy="48"/>
+    <camera name="top_cam" pos="0.0 0.0 0.92" xyaxes="0 -1 0 1 0 0" fovy="52"/>
 
     <geom name="table" type="plane" pos="0 0 0" size="1.5 1.5 0.05" material="groundplane" contype="1" conaffinity="4" friction="1.0 0.01 0.002" solimp="0.85 0.95 0.003" solref="0.025 1"/>
-    <geom name="work_mat" type="box" pos="0.23 0 0.0005" size="0.11 0.18 0.0005" rgba="0.12 0.14 0.17 1" contype="0" conaffinity="0"/>
+    <geom name="workspace_ring_outer" type="cylinder" pos="0 0 0.0004" size="0.30 0.0004" rgba="0.11 0.13 0.16 1" contype="0" conaffinity="0"/>
+    <geom name="workspace_ring_inner" type="cylinder" pos="0 0 0.0008" size="0.145 0.0004" rgba="0.18 0.21 0.25 1" contype="0" conaffinity="0"/>
 
-    <geom name="zone_red" type="box" pos="0.14 0.19 0.001" size="0.045 0.045 0.001" rgba="0.85 0.20 0.20 0.75" contype="0" conaffinity="0"/>
-    <geom name="zone_green" type="box" pos="0.14 -0.19 0.001" size="0.045 0.045 0.001" rgba="0.20 0.80 0.25 0.75" contype="0" conaffinity="0"/>
-    <geom name="zone_blue" type="box" pos="-0.10 0.21 0.001" size="0.045 0.045 0.001" rgba="0.20 0.45 0.90 0.75" contype="0" conaffinity="0"/>
+    <body name="bin_red" pos="0.24 0.00 0">
+      <geom name="bin_red_floor" type="box" pos="0 0 0.001" size="0.042 0.042 0.001" rgba="0.85 0.18 0.18 0.85" contype="0" conaffinity="0"/>
+      <geom name="bin_red_w1" type="box" pos="0.045 0 0.011" size="0.003 0.048 0.011" rgba="0.72 0.14 0.14 1" contype="1" conaffinity="4"/>
+      <geom name="bin_red_w2" type="box" pos="-0.045 0 0.011" size="0.003 0.048 0.011" rgba="0.72 0.14 0.14 1" contype="1" conaffinity="4"/>
+      <geom name="bin_red_w3" type="box" pos="0 0.045 0.011" size="0.042 0.003 0.011" rgba="0.72 0.14 0.14 1" contype="1" conaffinity="4"/>
+      <geom name="bin_red_w4" type="box" pos="0 -0.045 0.011" size="0.042 0.003 0.011" rgba="0.72 0.14 0.14 1" contype="1" conaffinity="4"/>
+    </body>
 
-    <body name="cube_red" pos="0.23 0.0 0.012">
+    <body name="bin_green" pos="0.00 -0.24 0">
+      <geom name="bin_green_floor" type="box" pos="0 0 0.001" size="0.042 0.042 0.001" rgba="0.16 0.78 0.24 0.85" contype="0" conaffinity="0"/>
+      <geom name="bin_green_w1" type="box" pos="0.045 0 0.011" size="0.003 0.048 0.011" rgba="0.12 0.62 0.18 1" contype="1" conaffinity="4"/>
+      <geom name="bin_green_w2" type="box" pos="-0.045 0 0.011" size="0.003 0.048 0.011" rgba="0.12 0.62 0.18 1" contype="1" conaffinity="4"/>
+      <geom name="bin_green_w3" type="box" pos="0 0.045 0.011" size="0.042 0.003 0.011" rgba="0.12 0.62 0.18 1" contype="1" conaffinity="4"/>
+      <geom name="bin_green_w4" type="box" pos="0 -0.045 0.011" size="0.042 0.003 0.011" rgba="0.12 0.62 0.18 1" contype="1" conaffinity="4"/>
+    </body>
+
+    <body name="bin_blue" pos="-0.24 0.00 0">
+      <geom name="bin_blue_floor" type="box" pos="0 0 0.001" size="0.042 0.042 0.001" rgba="0.18 0.45 0.92 0.85" contype="0" conaffinity="0"/>
+      <geom name="bin_blue_w1" type="box" pos="0.045 0 0.011" size="0.003 0.048 0.011" rgba="0.14 0.35 0.76 1" contype="1" conaffinity="4"/>
+      <geom name="bin_blue_w2" type="box" pos="-0.045 0 0.011" size="0.003 0.048 0.011" rgba="0.14 0.35 0.76 1" contype="1" conaffinity="4"/>
+      <geom name="bin_blue_w3" type="box" pos="0 0.045 0.011" size="0.042 0.003 0.011" rgba="0.14 0.35 0.76 1" contype="1" conaffinity="4"/>
+      <geom name="bin_blue_w4" type="box" pos="0 -0.045 0.011" size="0.042 0.003 0.011" rgba="0.14 0.35 0.76 1" contype="1" conaffinity="4"/>
+    </body>
+
+    <body name="bin_yellow" pos="0.00 0.24 0">
+      <geom name="bin_yellow_floor" type="box" pos="0 0 0.001" size="0.042 0.042 0.001" rgba="0.94 0.80 0.12 0.85" contype="0" conaffinity="0"/>
+      <geom name="bin_yellow_w1" type="box" pos="0.045 0 0.011" size="0.003 0.048 0.011" rgba="0.78 0.65 0.08 1" contype="1" conaffinity="4"/>
+      <geom name="bin_yellow_w2" type="box" pos="-0.045 0 0.011" size="0.003 0.048 0.011" rgba="0.78 0.65 0.08 1" contype="1" conaffinity="4"/>
+      <geom name="bin_yellow_w3" type="box" pos="0 0.045 0.011" size="0.042 0.003 0.011" rgba="0.78 0.65 0.08 1" contype="1" conaffinity="4"/>
+      <geom name="bin_yellow_w4" type="box" pos="0 -0.045 0.011" size="0.042 0.003 0.011" rgba="0.78 0.65 0.08 1" contype="1" conaffinity="4"/>
+    </body>
+
+    <body name="cube_red" pos="0.15 0.15 0.012">
       <freejoint name="cube_red_free"/>
-      <geom name="cube_red_geom" type="box" size="0.012 0.012 0.012" mass="0.05" rgba="0.90 0.20 0.20 1" contype="4" conaffinity="7" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1"/>
+      <geom name="cube_red_geom" type="box" size="0.012 0.012 0.012" mass="0.05" rgba="0.92 0.18 0.18 1" contype="4" conaffinity="7" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1"/>
     </body>
 
-    <body name="cube_green" pos="0.23 0.11 0.012">
+    <body name="cube_green" pos="0.15 -0.15 0.012">
       <freejoint name="cube_green_free"/>
-      <geom name="cube_green_geom" type="box" size="0.012 0.012 0.012" mass="0.05" rgba="0.20 0.82 0.28 1" contype="4" conaffinity="7" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1"/>
+      <geom name="cube_green_geom" type="box" size="0.012 0.012 0.012" mass="0.05" rgba="0.18 0.82 0.26 1" contype="4" conaffinity="7" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1"/>
     </body>
 
-    <body name="cube_blue" pos="0.23 -0.11 0.012">
+    <body name="cube_blue" pos="-0.15 -0.15 0.012">
       <freejoint name="cube_blue_free"/>
-      <geom name="cube_blue_geom" type="box" size="0.012 0.012 0.012" mass="0.05" rgba="0.22 0.48 0.95 1" contype="4" conaffinity="7" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1"/>
+      <geom name="cube_blue_geom" type="box" size="0.012 0.012 0.012" mass="0.05" rgba="0.18 0.48 0.95 1" contype="4" conaffinity="7" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1"/>
+    </body>
+
+    <body name="cube_yellow" pos="-0.15 0.15 0.012">
+      <freejoint name="cube_yellow_free"/>
+      <geom name="cube_yellow_geom" type="box" size="0.012 0.012 0.012" mass="0.05" rgba="0.96 0.84 0.12 1" contype="4" conaffinity="7" friction="1.5 0.01 0.002" condim="3" solimp="0.85 0.95 0.003" solref="0.025 1"/>
     </body>
   </worldbody>
 </mujoco>
