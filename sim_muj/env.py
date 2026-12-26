@@ -1,6 +1,8 @@
 '''sets down the env for the robotic arm in mujoco simulator'''
 
+import os
 from pathlib import Path
+import sys
 import time
 import gymnasium as gym
 from gymnasium import spaces
@@ -19,9 +21,6 @@ from custom_kin.fk import compute_fk, compute_jacobian
 
 SCENE_XML = Path(__file__).resolve().parent / "assets" / "scene.xml"
 
-GRIP_OPEN = 0.025
-GRIP_CLOSED = 0.000
-
 ZONE_TARGETS = {
     "red": np.array([0.10, 0.22, 0.020], dtype=float),
     "green": np.array([0.10, -0.22, 0.020], dtype=float),
@@ -37,7 +36,7 @@ class ArmPickEnv(gym.Env):
         mode: str = "residual",
         target_color: str = "red",
         domain_rand: bool = False,
-        max_steps: int = 160,
+        max_steps: int = 220,
         render_mode: str | None = None,
     ) -> None:
         super().__init__()
@@ -74,14 +73,97 @@ class ArmPickEnv(gym.Env):
         self.base_frictions = self.model.geom_friction.copy()
         self.base_damping = self.model.dof_damping.copy()
 
-        self.q_init = np.array([0.0, -0.25, -0.45, 0.0, 0.35], dtype=float)
+        self.grip_open = 0.025
+        self.grip_closed = 0.000
+        self.tip_offset_ee = np.array([0.0, 0.0, 0.08], dtype=float)
+        self.approach_dir_ee = np.array([0.0, 0.0, 1.0], dtype=float)
+        self._calibrate_gripper()
+
+        self.q_init = np.array([0.0, -0.15, -0.35, 0.0, 0.45], dtype=float)
         self.step_count = 0
-        self.has_grasped = False
+        self.phase = 0
+        self.close_timer = 0
         self.viewer = None
         self.renderer = None
 
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(6,), dtype=np.float32)
         self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(22,), dtype=np.float32)
+
+    def _gripper_verts_in_ee(self, grip_val: float) -> tuple[np.ndarray, np.ndarray]:
+        mujoco.mj_resetData(self.model, self.data)
+        for idx in self.arm_qpos_ids:
+            self.data.qpos[idx] = 0.0
+        for idx in self.grip_qpos_ids:
+            self.data.qpos[idx] = grip_val
+        mujoco.mj_forward(self.model, self.data)
+
+        p_ee = self.data.site_xpos[self.ee_site_id].copy()
+        R_ee = self.data.site_xmat[self.ee_site_id].reshape(3, 3).copy()
+
+        out = []
+        for bname in ("gripper_link_left", "gripper_link_right"):
+            bid = self.model.body(bname).id
+            pts = []
+            for gid in range(self.model.ngeom):
+                if (
+                    self.model.geom_bodyid[gid] == bid
+                    and self.model.geom_type[gid] == mujoco.mjtGeom.mjGEOM_MESH
+                ):
+                    mid = self.model.geom_dataid[gid]
+                    adr = self.model.mesh_vertadr[mid]
+                    num = self.model.mesh_vertnum[mid]
+                    v_loc = self.model.mesh_vert[adr : adr + num]
+                    R_g = self.data.geom_xmat[gid].reshape(3, 3)
+                    p_g = self.data.geom_xpos[gid]
+                    v_world = v_loc @ R_g.T + p_g
+                    pts.append((v_world - p_ee) @ R_ee)
+            out.append(np.vstack(pts))
+        return out[0], out[1]
+
+    def _measure_gap_and_tip(self, grip_val: float) -> tuple[float, np.ndarray]:
+        vl, vr = self._gripper_verts_in_ee(grip_val)
+        all_v = np.vstack([vl, vr])
+        z_max, z_min = float(all_v[:, 2].max()), float(all_v[:, 2].min())
+
+        if abs(z_max) >= abs(z_min):
+            mask_l = vl[:, 2] > z_max - 0.025
+            mask_r = vr[:, 2] > z_max - 0.025
+            z_pad = z_max - 0.014
+        else:
+            mask_l = vl[:, 2] < z_min + 0.025
+            mask_r = vr[:, 2] < z_min + 0.025
+            z_pad = z_min + 0.014
+
+        tl = vl[mask_l]
+        tr = vr[mask_r]
+        if tl[:, 0].mean() >= tr[:, 0].mean():
+            pos_jaw, neg_jaw = tl, tr
+        else:
+            pos_jaw, neg_jaw = tr, tl
+
+        gap = float(pos_jaw[:, 0].min() - neg_jaw[:, 0].max())
+        x_mid = 0.5 * float(pos_jaw[:, 0].min() + neg_jaw[:, 0].max())
+        y_mid = 0.5 * float(tl[:, 1].mean() + tr[:, 1].mean())
+        return gap, np.array([x_mid, y_mid, z_pad], dtype=float)
+
+    def _calibrate_gripper(self) -> None:
+        gap_0, tip_0 = self._measure_gap_and_tip(0.0)
+        gap_max, tip_max = self._measure_gap_and_tip(0.025)
+
+        if gap_max >= gap_0:
+            self.grip_open, self.grip_closed = 0.025, 0.0
+            open_gap, closed_gap, tip = gap_max, gap_0, tip_max
+        else:
+            self.grip_open, self.grip_closed = 0.0, 0.025
+            open_gap, closed_gap, tip = gap_0, gap_max, tip_0
+
+        self.tip_offset_ee = tip
+        self.approach_dir_ee = tip / max(float(np.linalg.norm(tip)), 1e-6)
+        print(
+            f"[ArmPickEnv] Gripper calibrated: open={self.grip_open:.3f} (gap={open_gap*1000:.1f} mm) | "
+            f"closed={self.grip_closed:.3f} (gap={closed_gap*1000:.1f} mm) | "
+            f"pinch_offset_ee={np.round(self.tip_offset_ee*1000, 1).tolist()} mm"
+        )
 
     def _get_arm_q(self) -> np.ndarray:
         return np.array([self.data.qpos[i] for i in self.arm_qpos_ids], dtype=float)
@@ -92,8 +174,10 @@ class ArmPickEnv(gym.Env):
     def _get_cube_pos(self, color: str) -> np.ndarray:
         return self.data.xpos[self.cube_body_ids[color]].copy()
 
-    def _get_ee_pos(self) -> np.ndarray:
-        return self.data.site_xpos[self.ee_site_id].copy()
+    def _get_pinch_pos(self) -> np.ndarray:
+        p_ee = self.data.site_xpos[self.ee_site_id]
+        R_ee = self.data.site_xmat[self.ee_site_id].reshape(3, 3)
+        return (p_ee + R_ee @ self.tip_offset_ee).copy()
 
     def _set_cube_pose(self, color: str, xyz: np.ndarray) -> None:
         idx = self.cube_qpos_ids[color]
@@ -116,51 +200,88 @@ class ArmPickEnv(gym.Env):
         for dof_id in self.arm_dof_ids:
             self.model.dof_damping[dof_id] = self.base_damping[dof_id] * self.np_random.uniform(0.6, 1.8)
 
-    def _nominal_controller(self, q: np.ndarray, cube_pos: np.ndarray, goal_pos: np.ndarray) -> tuple[np.ndarray, float]:
-        p_ee = compute_fk(q)[:3, 3]
-        xy_dist = float(np.linalg.norm(p_ee[:2] - cube_pos[:2]))
-        ee_cube_dist = float(np.linalg.norm(p_ee - cube_pos))
+    def _nominal_controller(
+        self, q: np.ndarray, cube_pos: np.ndarray, goal_pos: np.ndarray
+    ) -> tuple[np.ndarray, float]:
+        T_ee = compute_fk(q)
+        p_ee = T_ee[:3, 3]
+        R_ee = T_ee[:3, :3]
+        r_tip = R_ee @ self.tip_offset_ee
+        p_pinch = p_ee + r_tip
+        z_tool = R_ee @ self.approach_dir_ee
+
+        xy_dist = float(np.linalg.norm(p_pinch[:2] - cube_pos[:2]))
+        pinch_cube_dist = float(np.linalg.norm(p_pinch - cube_pos))
         goal_xy_dist = float(np.linalg.norm(cube_pos[:2] - goal_pos[:2]))
 
-        if cube_pos[2] > 0.045 and ee_cube_dist < 0.06:
-            self.has_grasped = True
-
-        if not self.has_grasped:
-            if xy_dist > 0.025 and p_ee[2] > 0.04:
+        if self.phase == 0:
+            p_des = cube_pos + np.array([0.0, 0.0, 0.075])
+            grip_des = self.grip_open
+            if xy_dist < 0.018 and abs(p_pinch[2] - p_des[2]) < 0.025 and z_tool[2] < -0.80:
+                self.phase = 1
+                self.close_timer = 0
+        elif self.phase == 1:
+            p_des = cube_pos + np.array([0.0, 0.0, 0.002])
+            if pinch_cube_dist < 0.018 or self.close_timer > 0:
+                grip_des = self.grip_closed
+                self.close_timer += 1
+                if self.close_timer >= 14:
+                    self.phase = 2
+            else:
+                grip_des = self.grip_open
+        elif self.phase == 2:
+            grip_des = self.grip_closed
+            if pinch_cube_dist > 0.055:
+                self.phase = 0
                 p_des = cube_pos + np.array([0.0, 0.0, 0.075])
-                grip_des = GRIP_OPEN
+                grip_des = self.grip_open
+            elif cube_pos[2] < 0.065 and goal_xy_dist > 0.04:
+                p_des = np.array([cube_pos[0], cube_pos[1], 0.115])
             else:
-                p_des = cube_pos + np.array([0.0, 0.0, 0.008])
-                grip_des = GRIP_CLOSED if ee_cube_dist < 0.024 else GRIP_OPEN
+                p_des = goal_pos + np.array([0.0, 0.0, 0.090])
+                if goal_xy_dist < 0.028:
+                    self.phase = 3
         else:
-            if goal_xy_dist > 0.03:
-                p_des = goal_pos + np.array([0.0, 0.0, 0.09])
-                grip_des = GRIP_CLOSED
-            else:
-                p_des = goal_pos + np.array([0.0, 0.0, 0.015])
-                grip_des = GRIP_OPEN if cube_pos[2] < 0.04 else GRIP_CLOSED
+            p_des = goal_pos + np.array([0.0, 0.0, 0.015])
+            grip_des = self.grip_open if cube_pos[2] < 0.032 else self.grip_closed
 
-        err = p_des - p_ee
-        err_norm = float(np.linalg.norm(err))
-        if err_norm > 0.04:
-            err = err * (0.04 / err_norm)
+        err_pos = p_des - p_pinch
+        pos_norm = float(np.linalg.norm(err_pos))
+        if pos_norm > 0.035:
+            err_pos = err_pos * (0.035 / pos_norm)
 
-        Jv = compute_jacobian(q)[:3, :]
-        A = Jv @ Jv.T + (0.015 ** 2) * np.eye(3)
-        J_pinv = Jv.T @ np.linalg.inv(A)
-        dq_task = J_pinv @ err
-        dq_null = (np.eye(NUM_DOF) - J_pinv @ Jv) @ (0.15 * (self.q_init - q))
-        return dq_task + dq_null, grip_des
+        z_des = np.array([0.0, 0.0, -1.0])
+        if float(np.dot(z_tool, z_des)) < -0.95:
+            err_ori = np.array([0.0, 1.0, 0.0])
+        else:
+            err_ori = np.cross(z_tool, z_des)
+
+        J = compute_jacobian(q)
+        J_pinch = J[:3, :] + np.cross(J[3:, :].T, r_tip).T
+        J_w = J[3:, :]
+
+        w_ori = 0.075
+        J_task = np.vstack([J_pinch, w_ori * J_w])
+        e_task = np.concatenate([err_pos, w_ori * err_ori])
+
+        dq = np.linalg.solve(
+            J_task.T @ J_task + (0.04 ** 2) * np.eye(NUM_DOF),
+            J_task.T @ e_task,
+        )
+        dq_norm = float(np.linalg.norm(dq))
+        if dq_norm > 0.18:
+            dq = dq * (0.18 / dq_norm)
+        return dq, grip_des
 
     def _get_obs(self) -> np.ndarray:
         q = self._get_arm_q()
         qd = self._get_arm_qd()
         grip = np.array([self.data.qpos[i] for i in self.grip_qpos_ids], dtype=float)
-        p_ee = self._get_ee_pos()
+        p_pinch = self._get_pinch_pos()
         cube_pos = self._get_cube_pos(self.target_color)
         goal_pos = ZONE_TARGETS[self.target_color]
         return np.concatenate(
-            [q, qd, grip, p_ee, cube_pos - p_ee, goal_pos - cube_pos, [cube_pos[2]]]
+            [q, qd, grip, p_pinch, cube_pos - p_pinch, goal_pos - cube_pos, [cube_pos[2]]]
         ).astype(np.float32)
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
@@ -171,13 +292,13 @@ class ArmPickEnv(gym.Env):
         for idx, val in zip(self.arm_qpos_ids, self.q_init):
             self.data.qpos[idx] = val
         for idx in self.grip_qpos_ids:
-            self.data.qpos[idx] = GRIP_OPEN
+            self.data.qpos[idx] = self.grip_open
 
         self.data.ctrl[:5] = self.q_init
-        self.data.ctrl[5:7] = GRIP_OPEN
+        self.data.ctrl[5:7] = self.grip_open
 
-        rx = self.np_random.uniform(0.19, 0.27)
-        ry = self.np_random.uniform(-0.08, 0.08)
+        rx = self.np_random.uniform(0.19, 0.26)
+        ry = self.np_random.uniform(-0.07, 0.07)
         self._set_cube_pose(self.target_color, np.array([rx, ry, 0.015]))
 
         other_slots = [np.array([0.24, 0.16, 0.015]), np.array([0.24, -0.16, 0.015])]
@@ -189,7 +310,8 @@ class ArmPickEnv(gym.Env):
 
         mujoco.mj_forward(self.model, self.data)
         self.step_count = 0
-        self.has_grasped = False
+        self.phase = 0
+        self.close_timer = 0
 
         if self.render_mode == "human":
             self.render()
@@ -202,7 +324,7 @@ class ArmPickEnv(gym.Env):
         goal_pos = ZONE_TARGETS[self.target_color]
 
         if self.mode == "pure_rl":
-            dq = action[:5] * 0.25
+            dq = action[:5] * 0.22
             grip_cmd = 0.5 * (action[5] + 1.0) * 0.025
         else:
             dq_base, grip_nom = self._nominal_controller(q, cube_pos, goal_pos)
@@ -210,8 +332,8 @@ class ArmPickEnv(gym.Env):
                 dq = dq_base
                 grip_cmd = grip_nom
             else:
-                dq = dq_base + action[:5] * 0.12
-                grip_cmd = float(np.clip(grip_nom + action[5] * 0.015, 0.0, 0.025))
+                dq = dq_base + action[:5] * 0.10
+                grip_cmd = float(np.clip(grip_nom + action[5] * 0.012, 0.0, 0.025))
 
         q_cmd = np.clip(q + dq, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
         self.data.ctrl[:5] = q_cmd
@@ -221,15 +343,15 @@ class ArmPickEnv(gym.Env):
             mujoco.mj_step(self.model, self.data)
 
         self.step_count += 1
-        p_ee = self._get_ee_pos()
+        p_pinch = self._get_pinch_pos()
         cube_pos = self._get_cube_pos(self.target_color)
 
-        dist_ee_cube = float(np.linalg.norm(p_ee - cube_pos))
+        dist_pinch_cube = float(np.linalg.norm(p_pinch - cube_pos))
         dist_cube_goal = float(np.linalg.norm(cube_pos[:2] - goal_pos[:2]))
         lift_height = float(np.clip((cube_pos[2] - 0.015) / 0.08, 0.0, 1.0))
 
-        reward = 1.0 - np.tanh(6.0 * dist_ee_cube)
-        if dist_ee_cube < 0.045:
+        reward = 1.0 - np.tanh(6.0 * dist_pinch_cube)
+        if dist_pinch_cube < 0.045:
             reward += 3.0 * lift_height
         if cube_pos[2] > 0.035:
             reward += 4.0 * (1.0 - np.tanh(4.0 * dist_cube_goal))
@@ -244,7 +366,8 @@ class ArmPickEnv(gym.Env):
         truncated = self.step_count >= self.max_steps
         info = {
             "is_success": success,
-            "dist_ee_cube": dist_ee_cube,
+            "phase": self.phase,
+            "dist_ee_cube": dist_pinch_cube,
             "dist_cube_goal": dist_cube_goal,
             "cube_z": float(cube_pos[2]),
         }
@@ -278,18 +401,19 @@ if __name__ == "__main__":
     env = ArmPickEnv(mode="classical", target_color="red", render_mode="human")
     obs, _ = env.reset(seed=0)
     total_r = 0.0
-    for step in range(160):
+    for step in range(220):
         obs, r, term, trunc, info = env.step(np.zeros(6))
         total_r += r
-        time.sleep(0.04)
+        time.sleep(0.03)
         if step % 20 == 0 or term:
             print(
-                f"step={step:3d} | ee_cube={info['dist_ee_cube']*1000:5.1f} mm | "
+                f"step={step:3d} | phase={info['phase']} | pinch_cube={info['dist_ee_cube']*1000:5.1f} mm | "
                 f"cube_z={info['cube_z']*1000:5.1f} mm | goal_xy={info['dist_cube_goal']*1000:5.1f} mm | "
                 f"success={info['is_success']}"
             )
         if term or trunc:
             break
-    print(f"Ep finished | total_reward={total_r:.2f}")
-    time.sleep(2.0)
-    env.close()
+    print(f"Episode finished | total_reward={total_r:.2f}")
+    time.sleep(1.5)
+    sys.stdout.flush()
+    os._exit(0)
