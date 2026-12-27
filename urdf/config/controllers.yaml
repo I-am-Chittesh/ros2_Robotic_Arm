@@ -11,6 +11,12 @@ controller_manager:
     gripper_controller:
       type: joint_trajectory_controller/JointTrajectoryController
 
+    arm_forward_controller:
+      type: forward_command_controller/ForwardCommandController
+
+    gripper_forward_controller:
+      type: forward_command_controller/ForwardCommandController
+
 arm_controller:
   ros__parameters:
     joints:
@@ -36,3 +42,19 @@ gripper_controller:
       - position
       - velocity
     allow_nonzero_velocity_at_trajectory_end: true
+
+arm_forward_controller:
+  ros__parameters:
+    joints:
+      - joint1
+      - joint2
+      - joint3
+      - joint4
+      - joint5
+    interface_name: position
+
+gripper_forward_controller:
+  ros__parameters:
+    joints:
+      - gripper_joint_left
+    interface_name: position
