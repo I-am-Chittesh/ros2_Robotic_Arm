@@ -14,6 +14,7 @@ from rlpkg.ros2nodes import (
     GazeboZeroShotSorter,
     TABLE_Z,
     ZONE_TARGETS,
+    _spin_loop,
 )
 
 
@@ -132,7 +133,8 @@ def main() -> None:
 
     rclpy.init()
     node = GazeboArmInterface()
-    spin_thread = threading.Thread(target=rclpy.spin, args=(node,), daemon=True)
+    stop_ev = threading.Event()
+    spin_thread = threading.Thread(target=_spin_loop, args=(node, stop_ev), daemon=True)
     spin_thread.start()
 
     rng = np.random.default_rng(args.seed)
@@ -185,8 +187,11 @@ def main() -> None:
         if all_errs:
             print(f"  Mean Bin Err : {np.mean(all_errs):.1f} mm")
     finally:
+        stop_ev.set()
+        spin_thread.join(timeout=1.5)
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":
