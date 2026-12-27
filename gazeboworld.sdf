@@ -1,0 +1,229 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <world name="gazeboworld">
+    <physics name="1ms" type="dart">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>1000</real_time_update_rate>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <scene>
+      <ambient>0.48 0.48 0.48 1</ambient>
+      <background>0.18 0.22 0.28 1</background>
+      <shadows>false</shadows>
+    </scene>
+
+    <light type="directional" name="sun_main">
+      <cast_shadows>false</cast_shadows>
+      <pose>0.60 -0.60 1.40 0 0 0</pose>
+      <diffuse>0.88 0.88 0.88 1</diffuse>
+      <specular>0.12 0.12 0.12 1</specular>
+      <direction>-0.30 0.30 -1.0</direction>
+    </light>
+
+    <light type="directional" name="sun_fill">
+      <cast_shadows>false</cast_shadows>
+      <pose>-0.60 0.60 1.20 0 0 0</pose>
+      <diffuse>0.45 0.45 0.45 1</diffuse>
+      <specular>0.05 0.05 0.05 1</specular>
+      <direction>0.30 -0.30 -1.0</direction>
+    </light>
+
+    <!-- Lab floor at z = -0.76 m -->
+    <model name="floor">
+      <static>true</static>
+      <pose>0 0 -0.760 0 0 0</pose>
+      <link name="link">
+        <collision name="col">
+          <geometry><plane><normal>0 0 1</normal><size>6 6</size></plane></geometry>
+        </collision>
+        <visual name="vis">
+          <geometry><plane><normal>0 0 1</normal><size>6 6</size></plane></geometry>
+          <material>
+            <ambient>0.20 0.23 0.27 1</ambient>
+            <diffuse>0.20 0.23 0.27 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 90x90 cm Workbench + 360 Workspace Mat + 4 Walled RGBY Bins (top flush at z = -0.020 m) -->
+    <model name="workbench">
+      <static>true</static>
+      <pose>0 0 -0.020 0 0 0</pose>
+      <link name="link">
+        <!-- Tabletop -->
+        <collision name="table_col">
+          <pose>0 0 -0.022 0 0 0</pose>
+          <geometry><box><size>0.90 0.90 0.04</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+        </collision>
+        <visual name="table_vis">
+          <pose>0 0 -0.022 0 0 0</pose>
+          <geometry><box><size>0.90 0.90 0.04</size></box></geometry>
+          <material>
+            <ambient>0.72 0.74 0.77 1</ambient>
+            <diffuse>0.74 0.76 0.79 1</diffuse>
+            <specular>0.08 0.08 0.08 1</specular>
+          </material>
+        </visual>
+
+        <!-- Dark 360 Workspace Mat (top at local z = 0.0 -> world z = -0.020 m) -->
+        <collision name="mat_col">
+          <pose>0 0 -0.001 0 0 0</pose>
+          <geometry><cylinder><radius>0.31</radius><length>0.002</length></cylinder></geometry>
+          <surface><friction><ode><mu>1.1</mu><mu2>1.1</mu2></ode></friction></surface>
+        </collision>
+        <visual name="mat_vis">
+          <pose>0 0 -0.001 0 0 0</pose>
+          <geometry><cylinder><radius>0.31</radius><length>0.002</length></cylinder></geometry>
+          <material>
+            <ambient>0.14 0.16 0.19 1</ambient>
+            <diffuse>0.15 0.17 0.20 1</diffuse>
+            <specular>0.04 0.04 0.04 1</specular>
+          </material>
+        </visual>
+
+        <!-- Rails & Steel Legs -->
+        <visual name="rail_n"><pose>0 0.40 -0.067 0 0 0</pose><geometry><box><size>0.78 0.03 0.05</size></box></geometry><material><ambient>0.22 0.24 0.28 1</ambient><diffuse>0.22 0.24 0.28 1</diffuse></material></visual>
+        <visual name="rail_s"><pose>0 -0.40 -0.067 0 0 0</pose><geometry><box><size>0.78 0.03 0.05</size></box></geometry><material><ambient>0.22 0.24 0.28 1</ambient><diffuse>0.22 0.24 0.28 1</diffuse></material></visual>
+        <visual name="rail_e"><pose>0.40 0 -0.067 0 0 0</pose><geometry><box><size>0.03 0.78 0.05</size></box></geometry><material><ambient>0.22 0.24 0.28 1</ambient><diffuse>0.22 0.24 0.28 1</diffuse></material></visual>
+        <visual name="rail_w"><pose>-0.40 0 -0.067 0 0 0</pose><geometry><box><size>0.03 0.78 0.05</size></box></geometry><material><ambient>0.22 0.24 0.28 1</ambient><diffuse>0.22 0.24 0.28 1</diffuse></material></visual>
+
+        <visual name="leg_fl"><pose>0.40 0.40 -0.391 0 0 0</pose><geometry><box><size>0.044 0.044 0.698</size></box></geometry><material><ambient>0.14 0.16 0.19 1</ambient><diffuse>0.14 0.16 0.19 1</diffuse></material></visual>
+        <visual name="leg_fr"><pose>0.40 -0.40 -0.391 0 0 0</pose><geometry><box><size>0.044 0.044 0.698</size></box></geometry><material><ambient>0.14 0.16 0.19 1</ambient><diffuse>0.14 0.16 0.19 1</diffuse></material></visual>
+        <visual name="leg_bl"><pose>-0.40 0.40 -0.391 0 0 0</pose><geometry><box><size>0.044 0.044 0.698</size></box></geometry><material><ambient>0.14 0.16 0.19 1</ambient><diffuse>0.14 0.16 0.19 1</diffuse></material></visual>
+        <visual name="leg_br"><pose>-0.40 -0.40 -0.391 0 0 0</pose><geometry><box><size>0.044 0.044 0.698</size></box></geometry><material><ambient>0.14 0.16 0.19 1</ambient><diffuse>0.14 0.16 0.19 1</diffuse></material></visual>
+
+        <!-- RED BIN (+X: 0.24, 0.00) -->
+        <collision name="bin_red_f_c"><pose>0.24 0 0.0015 0 0 0</pose><geometry><box><size>0.084 0.084 0.003</size></box></geometry></collision>
+        <visual name="bin_red_f_v"><pose>0.24 0 0.0015 0 0 0</pose><geometry><box><size>0.084 0.084 0.003</size></box></geometry><material><ambient>0.80 0.16 0.16 1</ambient><diffuse>0.85 0.18 0.18 1</diffuse></material></visual>
+        <collision name="bin_red_w1_c"><pose>0.285 0 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry></collision>
+        <visual name="bin_red_w1_v"><pose>0.285 0 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry><material><ambient>0.68 0.13 0.13 1</ambient><diffuse>0.72 0.14 0.14 1</diffuse></material></visual>
+        <collision name="bin_red_w2_c"><pose>0.195 0 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry></collision>
+        <visual name="bin_red_w2_v"><pose>0.195 0 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry><material><ambient>0.68 0.13 0.13 1</ambient><diffuse>0.72 0.14 0.14 1</diffuse></material></visual>
+        <collision name="bin_red_w3_c"><pose>0.24 0.045 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry></collision>
+        <visual name="bin_red_w3_v"><pose>0.24 0.045 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry><material><ambient>0.68 0.13 0.13 1</ambient><diffuse>0.72 0.14 0.14 1</diffuse></material></visual>
+        <collision name="bin_red_w4_c"><pose>0.24 -0.045 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry></collision>
+        <visual name="bin_red_w4_v"><pose>0.24 -0.045 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry><material><ambient>0.68 0.13 0.13 1</ambient><diffuse>0.72 0.14 0.14 1</diffuse></material></visual>
+
+        <!-- GREEN BIN (-Y: 0.00, -0.24) -->
+        <collision name="bin_green_f_c"><pose>0 -0.24 0.0015 0 0 0</pose><geometry><box><size>0.084 0.084 0.003</size></box></geometry></collision>
+        <visual name="bin_green_f_v"><pose>0 -0.24 0.0015 0 0 0</pose><geometry><box><size>0.084 0.084 0.003</size></box></geometry><material><ambient>0.14 0.72 0.22 1</ambient><diffuse>0.16 0.78 0.24 1</diffuse></material></visual>
+        <collision name="bin_green_w1_c"><pose>0.045 -0.24 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry></collision>
+        <visual name="bin_green_w1_v"><pose>0.045 -0.24 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry><material><ambient>0.11 0.58 0.16 1</ambient><diffuse>0.12 0.62 0.18 1</diffuse></material></visual>
+        <collision name="bin_green_w2_c"><pose>-0.045 -0.24 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry></collision>
+        <visual name="bin_green_w2_v"><pose>-0.045 -0.24 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry><material><ambient>0.11 0.58 0.16 1</ambient><diffuse>0.12 0.62 0.18 1</diffuse></material></visual>
+        <collision name="bin_green_w3_c"><pose>0 -0.195 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry></collision>
+        <visual name="bin_green_w3_v"><pose>0 -0.195 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry><material><ambient>0.11 0.58 0.16 1</ambient><diffuse>0.12 0.62 0.18 1</diffuse></material></visual>
+        <collision name="bin_green_w4_c"><pose>0 -0.285 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry></collision>
+        <visual name="bin_green_w4_v"><pose>0 -0.285 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry><material><ambient>0.11 0.58 0.16 1</ambient><diffuse>0.12 0.62 0.18 1</diffuse></material></visual>
+
+        <!-- BLUE BIN (-X: -0.24, 0.00) -->
+        <collision name="bin_blue_f_c"><pose>-0.24 0 0.0015 0 0 0</pose><geometry><box><size>0.084 0.084 0.003</size></box></geometry></collision>
+        <visual name="bin_blue_f_v"><pose>-0.24 0 0.0015 0 0 0</pose><geometry><box><size>0.084 0.084 0.003</size></box></geometry><material><ambient>0.16 0.42 0.88 1</ambient><diffuse>0.18 0.45 0.92 1</diffuse></material></visual>
+        <collision name="bin_blue_w1_c"><pose>-0.195 0 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry></collision>
+        <visual name="bin_blue_w1_v"><pose>-0.195 0 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry><material><ambient>0.12 0.32 0.72 1</ambient><diffuse>0.14 0.35 0.76 1</diffuse></material></visual>
+        <collision name="bin_blue_w2_c"><pose>-0.285 0 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry></collision>
+        <visual name="bin_blue_w2_v"><pose>-0.285 0 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry><material><ambient>0.12 0.32 0.72 1</ambient><diffuse>0.14 0.35 0.76 1</diffuse></material></visual>
+        <collision name="bin_blue_w3_c"><pose>-0.24 0.045 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry></collision>
+        <visual name="bin_blue_w3_v"><pose>-0.24 0.045 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry><material><ambient>0.12 0.32 0.72 1</ambient><diffuse>0.14 0.35 0.76 1</diffuse></material></visual>
+        <collision name="bin_blue_w4_c"><pose>-0.24 -0.045 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry></collision>
+        <visual name="bin_blue_w4_v"><pose>-0.24 -0.045 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry><material><ambient>0.12 0.32 0.72 1</ambient><diffuse>0.14 0.35 0.76 1</diffuse></material></visual>
+
+        <!-- YELLOW BIN (+Y: 0.00, 0.24) -->
+        <collision name="bin_yellow_f_c"><pose>0 0.24 0.0015 0 0 0</pose><geometry><box><size>0.084 0.084 0.003</size></box></geometry></collision>
+        <visual name="bin_yellow_f_v"><pose>0 0.24 0.0015 0 0 0</pose><geometry><box><size>0.084 0.084 0.003</size></box></geometry><material><ambient>0.90 0.76 0.10 1</ambient><diffuse>0.94 0.80 0.12 1</diffuse></material></visual>
+        <collision name="bin_yellow_w1_c"><pose>0.045 0.24 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry></collision>
+        <visual name="bin_yellow_w1_v"><pose>0.045 0.24 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry><material><ambient>0.74 0.62 0.07 1</ambient><diffuse>0.78 0.65 0.08 1</diffuse></material></visual>
+        <collision name="bin_yellow_w2_c"><pose>-0.045 0.24 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry></collision>
+        <visual name="bin_yellow_w2_v"><pose>-0.045 0.24 0.011 0 0 0</pose><geometry><box><size>0.006 0.096 0.022</size></box></geometry><material><ambient>0.74 0.62 0.07 1</ambient><diffuse>0.78 0.65 0.08 1</diffuse></material></visual>
+        <collision name="bin_yellow_w3_c"><pose>0 0.285 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry></collision>
+        <visual name="bin_yellow_w3_v"><pose>0 0.285 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry><material><ambient>0.74 0.62 0.07 1</ambient><diffuse>0.78 0.65 0.08 1</diffuse></material></visual>
+        <collision name="bin_yellow_w4_c"><pose>0 0.195 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry></collision>
+        <visual name="bin_yellow_w4_v"><pose>0 0.195 0.011 0 0 0</pose><geometry><box><size>0.084 0.006 0.022</size></box></geometry><material><ambient>0.74 0.62 0.07 1</ambient><diffuse>0.78 0.65 0.08 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- Initial 4 RGBY Cubes (24 mm default; benchmark spawns variable 18-34 mm) -->
+    <model name="cube_red">
+      <pose>0.16 0.16 -0.008 0 0 0</pose>
+      <link name="link">
+        <inertial>
+          <mass>0.05</mass>
+          <inertia><ixx>4.8e-6</ixx><iyy>4.8e-6</iyy><izz>4.8e-6</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="col">
+          <geometry><box><size>0.024 0.024 0.024</size></box></geometry>
+          <surface><friction><ode><mu>1.6</mu><mu2>1.6</mu2></ode></friction></surface>
+        </collision>
+        <visual name="vis">
+          <geometry><box><size>0.024 0.024 0.024</size></box></geometry>
+          <material><ambient>0.90 0.15 0.15 1</ambient><diffuse>0.95 0.18 0.18 1</diffuse><specular>0.06 0.06 0.06 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="cube_green">
+      <pose>0.16 -0.16 -0.008 0 0 0</pose>
+      <link name="link">
+        <inertial>
+          <mass>0.05</mass>
+          <inertia><ixx>4.8e-6</ixx><iyy>4.8e-6</iyy><izz>4.8e-6</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="col">
+          <geometry><box><size>0.024 0.024 0.024</size></box></geometry>
+          <surface><friction><ode><mu>1.6</mu><mu2>1.6</mu2></ode></friction></surface>
+        </collision>
+        <visual name="vis">
+          <geometry><box><size>0.024 0.024 0.024</size></box></geometry>
+          <material><ambient>0.15 0.80 0.24 1</ambient><diffuse>0.18 0.85 0.26 1</diffuse><specular>0.06 0.06 0.06 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="cube_blue">
+      <pose>-0.16 -0.16 -0.008 0 0 0</pose>
+      <link name="link">
+        <inertial>
+          <mass>0.05</mass>
+          <inertia><ixx>4.8e-6</ixx><iyy>4.8e-6</iyy><izz>4.8e-6</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="col">
+          <geometry><box><size>0.024 0.024 0.024</size></box></geometry>
+          <surface><friction><ode><mu>1.6</mu><mu2>1.6</mu2></ode></friction></surface>
+        </collision>
+        <visual name="vis">
+          <geometry><box><size>0.024 0.024 0.024</size></box></geometry>
+          <material><ambient>0.15 0.45 0.92 1</ambient><diffuse>0.18 0.48 0.96 1</diffuse><specular>0.06 0.06 0.06 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="cube_yellow">
+      <pose>-0.16 0.16 -0.008 0 0 0</pose>
+      <link name="link">
+        <inertial>
+          <mass>0.05</mass>
+          <inertia><ixx>4.8e-6</ixx><iyy>4.8e-6</iyy><izz>4.8e-6</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="col">
+          <geometry><box><size>0.024 0.024 0.024</size></box></geometry>
+          <surface><friction><ode><mu>1.6</mu><mu2>1.6</mu2></ode></friction></surface>
+        </collision>
+        <visual name="vis">
+          <geometry><box><size>0.024 0.024 0.024</size></box></geometry>
+          <material><ambient>0.92 0.80 0.10 1</ambient><diffuse>0.96 0.84 0.12 1</diffuse><specular>0.06 0.06 0.06 1</specular></material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>
