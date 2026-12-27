@@ -37,138 +37,6 @@ BGR_COLORS = {
 }
 
 
-def apply_realistic_cube_weights(env: ArmPickEnv, density: float = 3600.0) -> None:
-    qpos_bak = env.data.qpos.copy()
-    qvel_bak = env.data.qvel.copy()
-    ctrl_bak = env.data.ctrl.copy()
-
-    for c in COLORS:
-        bid = env.cube_body_ids[c]
-        gid = env.cube_geom_ids[c]
-        edge = 2.0 * float(env.cube_half_sizes[c])
-        mass = float(np.clip(density * (edge ** 3), 0.020, 0.160))
-        inertia_val = (1.0 / 6.0) * mass * (edge ** 2)
-        env.model.body_mass[bid] = mass
-        env.model.body_inertia[bid] = [inertia_val, inertia_val, inertia_val]
-        env.model.geom_solref[gid] = [0.025, 1.25]
-        env.model.geom_friction[gid, 0] = max(float(env.model.geom_friction[gid, 0]), 1.35)
-
-    mujoco.mj_setConst(env.model, env.data)
-    env.data.qpos[:] = qpos_bak
-    env.data.qvel[:] = qvel_bak
-    env.data.ctrl[:] = ctrl_bak
-    mujoco.mj_forward(env.model, env.data)
-
-
-class SmoothActuatorDriver:
-    def __init__(
-        self,
-        env: ArmPickEnv,
-        real_time: bool = True,
-        speed: float = 1.0,
-        sync_every: int = 5,
-    ) -> None:
-        self.env = env
-        self.real_time = real_time
-        self.speed = max(0.2, float(speed))
-        self.sync_every = max(1, int(sync_every))
-        self.dq_prev = np.zeros(NUM_DOF, dtype=float)
-        self.grip_cmd_prev = float(env.grip_open)
-        self.last_ctrl = np.zeros(7, dtype=float)
-        self.wall_t0 = time.perf_counter()
-        self.sim_t0 = 0.0
-        self.last_ee_pos = np.zeros(3, dtype=float)
-        self.ee_speed_mms = 0.0
-        self.peak_torque_nm = 0.0
-        self.reset()
-
-    def reset_clock(self) -> None:
-        self.wall_t0 = time.perf_counter()
-        self.sim_t0 = float(self.env.data.time)
-
-    def reset(self) -> None:
-        q = self.env._get_arm_q()
-        grip = float(np.mean([self.env.data.qpos[i] for i in self.env.grip_qpos_ids]))
-        self.dq_prev = np.zeros(NUM_DOF, dtype=float)
-        self.grip_cmd_prev = grip
-        self.last_ctrl = np.concatenate([q, [grip, grip]])
-        self.env.q_ref = q.copy()
-        self.last_ee_pos = self.env._get_pinch_pos()
-        self.ee_speed_mms = 0.0
-        self.peak_torque_nm = 0.0
-        self.reset_clock()
-
-    def step(
-        self,
-        dq_target: np.ndarray,
-        grip_target: float,
-        max_dq: float = 0.092,
-        max_ddq: float = 0.020,
-        max_dgrip: float = 0.0045,
-        hold_q: np.ndarray | None = None,
-    ) -> None:
-        q_cur = self.env._get_arm_q()
-        if hold_q is not None:
-            self.dq_prev *= 0.55
-            err_q = hold_q - self.env.q_ref
-            err_norm = float(np.linalg.norm(err_q))
-            if err_norm > 0.045:
-                err_q = err_q * (0.045 / err_norm)
-            self.env.q_ref = np.clip(self.env.q_ref + err_q, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
-        else:
-            ddq = np.clip(dq_target - self.dq_prev, -max_ddq, max_ddq)
-            dq_smooth = self.dq_prev + ddq
-            dq_norm = float(np.linalg.norm(dq_smooth))
-            if dq_norm > max_dq:
-                dq_smooth = dq_smooth * (max_dq / dq_norm)
-            self.dq_prev = dq_smooth
-
-            self.env.q_ref = 0.78 * self.env.q_ref + 0.22 * q_cur + dq_smooth
-            self.env.q_ref = np.clip(self.env.q_ref, q_cur - 0.16, q_cur + 0.16)
-            self.env.q_ref = np.clip(self.env.q_ref, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
-
-        dg = float(np.clip(grip_target - self.grip_cmd_prev, -max_dgrip, max_dgrip))
-        grip_smooth = float(np.clip(self.grip_cmd_prev + dg, 0.0, 0.025))
-        self.grip_cmd_prev = grip_smooth
-
-        ctrl_now = np.concatenate([self.env.q_ref, [grip_smooth, grip_smooth]])
-        self.env.cmd_queue.append(ctrl_now)
-        ctrl_target = self.env.cmd_queue.popleft()
-        ctrl_start = self.last_ctrl.copy()
-
-        n_sub = self.env.n_substeps
-        for s in range(n_sub):
-            alpha = (s + 1) / n_sub
-            c = (1.0 - alpha) * ctrl_start + alpha * ctrl_target
-            self.env.data.ctrl[:5] = c[:5]
-            self.env.data.ctrl[5:7] = c[5:7]
-            mujoco.mj_step(self.env.model, self.env.data)
-
-            if (s + 1) % self.sync_every == 0:
-                if self.env.render_mode == "human":
-                    self.env.render()
-                if self.real_time:
-                    sim_elapsed = float(self.env.data.time) - self.sim_t0
-                    target_wall = self.wall_t0 + sim_elapsed / self.speed
-                    now = time.perf_counter()
-                    rem = target_wall - now
-                    if rem > 0.0005:
-                        time.sleep(rem)
-                    elif rem < -0.06:
-                        self.reset_clock()
-
-        self.last_ctrl = ctrl_target.copy()
-
-        p_now = self.env._get_pinch_pos()
-        dt_ctrl = n_sub * float(self.env.model.opt.timestep)
-        raw_spd = float(np.linalg.norm(p_now - self.last_ee_pos)) / max(dt_ctrl, 1e-6) * 1000.0
-        self.ee_speed_mms = 0.65 * self.ee_speed_mms + 0.35 * raw_spd
-        self.last_ee_pos = p_now
-
-        raw_tau = float(np.max(np.abs(self.env.data.actuator_force[:5])))
-        self.peak_torque_nm = 0.65 * self.peak_torque_nm + 0.35 * raw_tau
-
-
 @dataclass
 class Detection:
     color: str
@@ -356,11 +224,12 @@ class WristVisionSorter:
         render_human: bool = True,
         show_hud: bool = True,
         video_path: Path | None = None,
-        speed: float = 1.0,
+        delay: float = 0.012,
     ) -> None:
         self.mode = mode
         self.render_human = render_human
         self.show_hud = show_hud and render_human
+        self.delay = delay
         self.video_path = video_path
 
         self.env = ArmPickEnv(
@@ -369,9 +238,6 @@ class WristVisionSorter:
             domain_rand=domain_rand,
             variable_size=True,
             render_mode="human" if render_human else None,
-        )
-        self.driver = SmoothActuatorDriver(
-            self.env, real_time=render_human, speed=speed, sync_every=5
         )
         self.policy = PPO.load(model_path, device="cpu") if mode == "residual" else None
 
@@ -401,6 +267,9 @@ class WristVisionSorter:
         self.state_text = "INIT"
         self.last_detections: dict[str, Detection] = {}
         self.last_hud_bgr = np.zeros((240, 320, 3), dtype=np.uint8)
+        self.last_ee_pos = np.zeros(3, dtype=float)
+        self.ee_speed_mms = 0.0
+        self.peak_torque_nm = 0.0
         self.total_steps = 0
 
     def _calibrate_wrist_cam_extrinsics(self) -> tuple[np.ndarray, np.ndarray]:
@@ -435,13 +304,13 @@ class WristVisionSorter:
             rgb, depth, cam_pos, cam_rot, self.env.table_z, self.bin_xy_list
         )
         self.last_detections = dets
-        telem = f"LOAD: {self.driver.peak_torque_nm:4.1f} Nm | SPD: {self.driver.ee_speed_mms:5.0f} mm/s"
+        telem = f"LOAD: {self.peak_torque_nm:4.1f} Nm | SPD: {self.ee_speed_mms:5.0f} mm/s"
         self.last_hud_bgr = self.detector.draw_hud(
             rgb, dets, self.state_text, self.active_color, self.sorted_colors, telemetry=telem
         )
         return dets
 
-    def _ik_step(self, p_des: np.ndarray, w_ori: float = 0.12, max_dq: float = 0.095) -> np.ndarray:
+    def _ik_step(self, p_des: np.ndarray, w_ori: float = 0.12, max_dq: float = 0.10) -> np.ndarray:
         q = self.env._get_arm_q()
         T_ee = compute_fk(q)
         p_ee = T_ee[:3, 3]
@@ -476,16 +345,34 @@ class WristVisionSorter:
             dq = dq * (max_dq / dq_norm)
         return dq
 
-    def _step_physics(
-        self,
-        dq: np.ndarray,
-        grip_cmd: float,
-        update_vision: bool = True,
-        max_dq: float = 0.092,
-        max_ddq: float = 0.020,
-    ) -> None:
-        self.driver.step(dq, grip_cmd, max_dq=max_dq, max_ddq=max_ddq)
+    def _step_physics(self, dq: np.ndarray, grip_cmd: float, update_vision: bool = True) -> None:
+        q = self.env._get_arm_q()
+        self.env.q_ref = 0.75 * self.env.q_ref + 0.25 * q + dq
+        self.env.q_ref = np.clip(self.env.q_ref, q - 0.18, q + 0.18)
+        self.env.q_ref = np.clip(self.env.q_ref, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
+
+        ctrl_now = np.concatenate([self.env.q_ref, [grip_cmd, grip_cmd]])
+        self.env.cmd_queue.append(ctrl_now)
+        ctrl_exec = self.env.cmd_queue.popleft()
+        self.env.data.ctrl[:5] = ctrl_exec[:5]
+        self.env.data.ctrl[5:7] = ctrl_exec[5:7]
+
+        sub_delay = self.delay / 4.0 if self.delay > 0 else 0.0
+        for s in range(self.env.n_substeps):
+            mujoco.mj_step(self.env.model, self.env.data)
+            if self.render_human and (s + 1) % 5 == 0:
+                self.env.render()
+                if sub_delay > 0:
+                    time.sleep(sub_delay)
+
         self.total_steps += 1
+        p_now = self.env._get_pinch_pos()
+        dt_ctrl = self.env.n_substeps * float(self.env.model.opt.timestep)
+        raw_spd = float(np.linalg.norm(p_now - self.last_ee_pos)) / max(dt_ctrl, 1e-6) * 1000.0
+        self.ee_speed_mms = 0.70 * self.ee_speed_mms + 0.30 * raw_spd
+        self.last_ee_pos = p_now
+        raw_tau = float(np.max(np.abs(self.env.data.actuator_force[:5])))
+        self.peak_torque_nm = 0.70 * self.peak_torque_nm + 0.30 * raw_tau
 
         if update_vision:
             self._capture_and_detect()
@@ -519,7 +406,7 @@ class WristVisionSorter:
             )
             cv2.putText(
                 info_panel,
-                f"LOAD: {self.driver.peak_torque_nm:4.1f} Nm  SPD: {self.driver.ee_speed_mms:4.0f} mm/s",
+                f"LOAD: {self.peak_torque_nm:4.1f} Nm  SPD: {self.ee_speed_mms:4.0f} mm/s",
                 (14, 86),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.42,
@@ -567,10 +454,22 @@ class WristVisionSorter:
         r_scan = 0.185
         p_cur = self.env._get_pinch_pos()
         th_cur = float(np.arctan2(p_cur[1], p_cur[0]))
-        th_first = -2.65 if th_cur <= 0.0 else 2.65
-        th_end = -th_first
+        p_start = np.array([r_scan * np.cos(th_cur), r_scan * np.sin(th_cur), z_scan], dtype=float)
 
-        legs = [(th_cur, th_first, 45), (th_first, th_end, 115)]
+        self.state_text = "SCAN PREP"
+        for st in range(28):
+            dq = self._ik_step(p_start, w_ori=0.14, max_dq=0.080)
+            self._step_physics(dq, self.env.grip_open, update_vision=(st % 3 == 0))
+            if np.linalg.norm(self.env._get_pinch_pos() - p_start) < 0.016 and st >= 8:
+                break
+
+        th_first = -2.60 if th_cur <= 0.0 else 2.60
+        th_end = -th_first
+        legs = [
+            (th_cur, th_first, max(16, int(abs(th_first - th_cur) / 0.065))),
+            (th_first, th_end, max(50, int(abs(th_end - th_first) / 0.055))),
+        ]
+
         for leg_i, (a0, a1, n_steps) in enumerate(legs):
             for st in range(n_steps):
                 u = (st + 1) / n_steps
@@ -578,8 +477,8 @@ class WristVisionSorter:
                 th = a0 + (a1 - a0) * s
                 p_des = np.array([r_scan * np.cos(th), r_scan * np.sin(th), z_scan], dtype=float)
                 self.state_text = f"SCAN 360 ({int(np.rad2deg(th)):+4d} deg)"
-                dq = self._ik_step(p_des, w_ori=0.14, max_dq=0.075)
-                self._step_physics(dq, self.env.grip_open, update_vision=(st % 2 == 0), max_dq=0.075, max_ddq=0.014)
+                dq = self._ik_step(p_des, w_ori=0.14, max_dq=0.085)
+                self._step_physics(dq, self.env.grip_open, update_vision=(st % 2 == 0))
 
                 for c, det in self.last_detections.items():
                     if c in target_set:
@@ -590,9 +489,6 @@ class WristVisionSorter:
             if all(len(samples[c]) >= 4 for c in target_set):
                 break
 
-        for st in range(8):
-            self._step_physics(np.zeros(NUM_DOF), self.env.grip_open, update_vision=(st == 0), max_dq=0.05, max_ddq=0.014)
-
         found: dict[str, tuple[np.ndarray, float]] = {}
         for c in target_set:
             if len(samples[c]) >= 2:
@@ -601,18 +497,18 @@ class WristVisionSorter:
                 found[c] = (pos_med, edge_med)
         return found
 
-    def retract_smooth(self, z_lift: float = 0.16, steps: int = 30) -> None:
+    def retract_smooth(self, z_lift: float = 0.16, steps: int = 24) -> None:
         self.state_text = f"RETRACT ({self.active_color.upper() if self.active_color else ''})"
         xy_hold = self.env._get_pinch_pos()[:2].copy()
         p_des = np.array([xy_hold[0], xy_hold[1], self.env.table_z + z_lift], dtype=float)
         for st in range(steps):
-            dq = self._ik_step(p_des, w_ori=0.10, max_dq=0.075)
-            self._step_physics(dq, self.env.grip_open, update_vision=(st % 3 == 0), max_dq=0.075, max_ddq=0.015)
-            if self.env._get_pinch_pos()[2] >= p_des[2] - 0.012 and st >= 12:
+            dq = self._ik_step(p_des, w_ori=0.10, max_dq=0.090)
+            self._step_physics(dq, self.env.grip_open, update_vision=(st % 3 == 0))
+            if self.env._get_pinch_pos()[2] >= p_des[2] - 0.015 and st >= 10:
                 break
 
     def sort_cube_continuous(
-        self, color: str, est_pos: np.ndarray, est_edge: float, max_steps: int = 300
+        self, color: str, est_pos: np.ndarray, est_edge: float, max_steps: int = 280
     ) -> bool:
         self.active_color = color
         self.env.active_color = color
@@ -641,9 +537,9 @@ class WristVisionSorter:
                     self.env.cube_half_sizes[color] = 0.5 * edge_est
             elif self.env.phase == 2:
                 gap_mm = self._gripper_gap_mm()
-                if self.env.phase_timer > 8 and gap_mm < 7.5 and slip_count < 2:
+                if self.env.phase_timer > 6 and gap_mm < 7.5 and slip_count < 2:
                     slip_count += 1
-                    self.retract_smooth(z_lift=0.19, steps=26)
+                    self.retract_smooth(z_lift=0.19, steps=22)
                     rescan = self.scan_360(needed={color})
                     if color in rescan:
                         cube_est, edge_est = rescan[color]
@@ -665,7 +561,7 @@ class WristVisionSorter:
 
             if self.env.phase == 3 and (grip_nom == self.env.grip_open or release_timer > 0):
                 release_timer += 1
-                dq = dq_base * 0.4
+                dq = dq_base
                 grip_cmd = self.env.grip_open
                 self.env.prev_action = np.zeros(6, dtype=float)
             elif self.policy is not None:
@@ -680,30 +576,20 @@ class WristVisionSorter:
                 grip_cmd = grip_nom
                 self.env.prev_action = np.zeros(6, dtype=float)
 
-            carrying = self.env.phase == 2
-            vis_div = 2 if self.env.phase in (0, 1) else 3
-            self._step_physics(
-                dq,
-                grip_cmd,
-                update_vision=(step % vis_div == 0),
-                max_dq=0.088 if carrying else 0.095,
-                max_ddq=0.018 if carrying else 0.024,
-            )
+            self._step_physics(dq, grip_cmd, update_vision=(step % 2 == 0))
 
-            if release_timer >= 18:
-                self.retract_smooth(z_lift=0.16, steps=28)
+            if release_timer >= 16:
+                self.retract_smooth(z_lift=0.16, steps=24)
                 return True
 
-        self.retract_smooth(z_lift=0.16, steps=24)
+        self.retract_smooth(z_lift=0.16, steps=20)
         return False
 
     def run(self, seed: int = 42) -> None:
         self.env.reset(seed=seed)
-        apply_realistic_cube_weights(self.env)
-        self.driver.reset()
+        self.last_ee_pos = self.env._get_pinch_pos()
 
         true_sizes = {c: 2000.0 * self.env.cube_half_sizes[c] for c in COLORS}
-        true_masses = {c: 1000.0 * float(self.env.model.body_mass[self.env.cube_body_ids[c]]) for c in COLORS}
         true_init = {c: self.env._get_cube_pos(c).copy() for c in COLORS}
 
         detected = self.scan_360()
@@ -715,8 +601,8 @@ class WristVisionSorter:
                 size_err = abs(est_e * 1000.0 - true_sizes[c])
                 print(
                     f"  {c:6s} | detected=({est_p[0]:+.3f}, {est_p[1]:+.3f}) | "
-                    f"xy_err={pos_err:4.1f} mm | est={est_e*1000:4.1f} mm "
-                    f"(true={true_sizes[c]:4.1f} mm, {true_masses[c]:5.1f} g, err={size_err:3.1f} mm)"
+                    f"xy_err={pos_err:4.1f} mm | est_size={est_e*1000:4.1f} mm "
+                    f"(true={true_sizes[c]:4.1f} mm, err={size_err:3.1f} mm)"
                 )
             else:
                 print(f"  {c:6s} | NOT DETECTED in first pass")
@@ -748,11 +634,11 @@ class WristVisionSorter:
         self.active_color = None
         self.state_text = "ALL 4 SORTED - HOME"
         p_home = np.array([0.20, 0.0, self.env.table_z + 0.21], dtype=float)
-        for st in range(44):
+        for st in range(36):
             p_cur = self.env._get_pinch_pos()
-            arc_pt, ang_err = self.env._arc_waypoint(p_cur, p_home[:2], p_home[2], max_dth=0.40)
-            dq = self._ik_step(arc_pt if ang_err > 0.28 else p_home, w_ori=0.12, max_dq=0.080)
-            self._step_physics(dq, self.env.grip_open, update_vision=(st % 3 == 0), max_dq=0.080, max_ddq=0.015)
+            arc_pt, ang_err = self.env._arc_waypoint(p_cur, p_home[:2], p_home[2], max_dth=0.45)
+            dq = self._ik_step(arc_pt if ang_err > 0.30 else p_home, w_ori=0.12, max_dq=0.095)
+            self._step_physics(dq, self.env.grip_open, update_vision=(st % 2 == 0))
 
         print("\n=== Continuous 4-Cube Sort Summary ===")
         n_ok = 0
@@ -763,8 +649,8 @@ class WristVisionSorter:
             in_bin = err_mm < 42.0 and p_final[2] < self.env.table_z + 0.045
             n_ok += int(in_bin)
             print(
-                f"  {c:6s} ({true_sizes[c]:4.1f} mm, {true_masses[c]:5.1f} g) | "
-                f"in_bin={str(in_bin):5s} | bin_err={err_mm:5.1f} mm"
+                f"  {c:6s} ({true_sizes[c]:4.1f} mm) | in_bin={str(in_bin):5s} | "
+                f"bin_err={err_mm:5.1f} mm"
             )
         print(f"  Total Sorted : {n_ok}/4 | Total Steps: {self.total_steps}")
 
@@ -797,7 +683,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--no-hud", action="store_true")
     parser.add_argument("--video", type=Path, default=None)
-    parser.add_argument("--speed", type=float, default=1.0)
+    parser.add_argument("--delay", type=float, default=0.012)
     return parser.parse_args()
 
 
@@ -813,7 +699,7 @@ def main() -> None:
         render_human=args.render,
         show_hud=not args.no_hud,
         video_path=args.video,
-        speed=args.speed,
+        delay=args.delay,
     )
     sorter.run(seed=args.seed)
 
