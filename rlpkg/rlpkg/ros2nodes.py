@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import Float64MultiArray
 
@@ -124,23 +125,27 @@ class WristCamDetector:
         bin_xy_list: list[np.ndarray],
         min_area: float = 45.0,
     ) -> dict[str, Detection]:
-        pts_cam = np.stack([self.u_norm * depth, self.v_norm * depth, -depth], axis=-1)
+        finite_depth = np.isfinite(depth) & (depth > 0.04) & (depth < 0.85)
+        depth_safe = np.where(finite_depth, depth, 0.0).astype(np.float32)
+
+        pts_cam = np.stack(
+            [self.u_norm * depth_safe, self.v_norm * depth_safe, -depth_safe],
+            axis=-1,
+        )
         pts_world = pts_cam @ cam_rot.T + cam_pos
 
         z_rel = pts_world[..., 2] - TABLE_Z
         r_xy = np.hypot(pts_world[..., 0], pts_world[..., 1])
         valid_3d = (
-            np.isfinite(depth)
-            & (depth > 0.04)
-            & (depth < 0.85)
+            finite_depth
             & (z_rel > 0.005)
             & (z_rel < 0.052)
             & (r_xy > 0.13)
             & (r_xy < 0.315)
         )
         for bx, by in bin_xy_list:
-            in_bin = (np.abs(pts_world[..., 0] - bx) < 0.062) & (
-                np.abs(pts_world[..., 1] - by) < 0.062
+            in_bin = (np.abs(pts_world[..., 0] - bx) < 0.068) & (
+                np.abs(pts_world[..., 1] - by) < 0.068
             )
             valid_3d &= ~in_bin
 
@@ -255,15 +260,27 @@ class GazeboArmInterface(Node):
         self.qd = np.zeros(NUM_DOF, dtype=float)
         self.grip = np.array([GRIP_OPEN, GRIP_OPEN], dtype=float)
         self.has_js = False
+        self.sim_time: float | None = None
+
         self.rgb: np.ndarray | None = None
         self.depth: np.ndarray | None = None
+        self.rgb_seq = 0
+        self.depth_seq = 0
+        self.rgb_stamp_s = 0.0
+        self.depth_stamp_s = 0.0
 
         self.arm_pub = self.create_publisher(Float64MultiArray, "/arm_forward_controller/commands", 10)
         self.grip_pub = self.create_publisher(Float64MultiArray, "/gripper_forward_controller/commands", 10)
 
+        self.create_subscription(Clock, "/clock", self._on_clock, 10)
         self.create_subscription(JointState, "/joint_states", self._on_js, 10)
         self.create_subscription(Image, "/wrist_cam/image", self._on_rgb, 5)
         self.create_subscription(Image, "/wrist_cam/depth_image", self._on_depth, 5)
+
+    def _on_clock(self, msg: Clock) -> None:
+        t = float(msg.clock.sec) + 1e-9 * float(msg.clock.nanosec)
+        with self.lock:
+            self.sim_time = t
 
     def _on_js(self, msg: JointState) -> None:
         name_to_idx = {n: i for i, n in enumerate(msg.name)}
@@ -287,12 +304,12 @@ class GazeboArmInterface(Node):
             return
         raw = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)
         img = raw[:, : msg.width * 3].reshape(msg.height, msg.width, 3)
-        if msg.encoding.lower() == "bgr8":
-            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        else:
-            img = img.copy()
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB) if msg.encoding.lower() == "bgr8" else img.copy()
+        stamp = float(msg.header.stamp.sec) + 1e-9 * float(msg.header.stamp.nanosec)
         with self.lock:
             self.rgb = img
+            self.rgb_stamp_s = stamp
+            self.rgb_seq += 1
 
     def _on_depth(self, msg: Image) -> None:
         if msg.height == 0 or msg.width == 0:
@@ -307,18 +324,25 @@ class GazeboArmInterface(Node):
             )
         else:
             return
+        stamp = float(msg.header.stamp.sec) + 1e-9 * float(msg.header.stamp.nanosec)
         with self.lock:
             self.depth = depth
+            self.depth_stamp_s = stamp
+            self.depth_seq += 1
+
+    def get_sim_time(self) -> float | None:
+        with self.lock:
+            return self.sim_time
 
     def get_state(self) -> tuple[bool, np.ndarray, np.ndarray, np.ndarray]:
         with self.lock:
             return self.has_js, self.q.copy(), self.qd.copy(), self.grip.copy()
 
-    def get_rgbd(self) -> tuple[np.ndarray | None, np.ndarray | None]:
+    def get_rgbd_with_seq(self) -> tuple[np.ndarray | None, np.ndarray | None, int, int]:
         with self.lock:
             rgb = None if self.rgb is None else self.rgb.copy()
             depth = None if self.depth is None else self.depth.copy()
-            return rgb, depth
+            return rgb, depth, self.rgb_seq, self.depth_seq
 
     def send_cmd(self, q_arm: np.ndarray, grip_val: float) -> None:
         m_arm = Float64MultiArray()
@@ -338,7 +362,7 @@ class GazeboZeroShotSorter:
         weights_path: Path = DEFAULT_WEIGHTS,
         show_hud: bool = True,
         rate_hz: float = 25.0,
-        pinch_margin: float = 0.0025,
+        pinch_margin: float = 0.0035,
     ) -> None:
         self.node = node
         self.mode = mode
@@ -350,7 +374,12 @@ class GazeboZeroShotSorter:
         self.detector = WristCamDetector(width=320, height=240, fovy_deg=62.0)
         self.bin_xy_list = [ZONE_TARGETS[c][:2].copy() for c in COLORS]
 
-        self.q_ref = np.zeros(NUM_DOF, dtype=float)
+        self.q_ready = self._solve_ready_joints()
+        self.q_ref = self.q_ready.copy()
+        self.prev_q: np.ndarray | None = None
+        self.prev_q_t: float | None = None
+        self.qd_filt = np.zeros(NUM_DOF, dtype=float)
+
         self.phase = 0
         self.phase_timer = 0
         self.close_timer = 0
@@ -363,13 +392,53 @@ class GazeboZeroShotSorter:
         self.active_color: str | None = None
         self.state_text = "WAITING FOR TOPICS..."
         self.last_detections: dict[str, Detection] = {}
+        self.last_vis_seq = (-1, -1)
         self.total_steps = 0
+
+    def _solve_ready_joints(self) -> np.ndarray:
+        p_target = np.array([0.20, 0.0, TABLE_Z + 0.21], dtype=float)
+        seeds = [
+            np.array([0.0, 0.40, -1.00, 0.0, 0.60], dtype=float),
+            np.array([0.0, -0.40, 1.00, 0.0, -0.60], dtype=float),
+            np.array([0.0, 0.50, 0.50, 0.0, 0.50], dtype=float),
+            np.array([0.0, -0.50, -0.50, 0.0, -0.50], dtype=float),
+        ]
+        best_q = seeds[0].copy()
+        best_score = 1e9
+        for q0 in seeds:
+            q = q0.copy()
+            for _ in range(90):
+                dq = self._ik_step(q, p_target, w_ori=0.22, max_dq=0.10)
+                q = np.clip(q + dq, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
+            T = compute_fk(q)
+            p_pinch = T[:3, 3] + T[:3, :3] @ TIP_OFFSET_EE
+            z_tool = T[:3, :3] @ APPROACH_DIR_EE
+            pos_err = float(np.linalg.norm(p_pinch - p_target))
+            ori_pen = max(0.0, float(z_tool[2]) + 0.92) * 2.0
+            score = pos_err + ori_pen
+            if score < best_score:
+                best_score = score
+                best_q = q.copy()
+        return best_q
+
+    def _sleep_sim_dt(self, dt_sim: float) -> None:
+        t_sim0 = self.node.get_sim_time()
+        t_wall0 = time.monotonic()
+        if t_sim0 is None:
+            time.sleep(dt_sim)
+            return
+        target = t_sim0 + dt_sim
+        while time.monotonic() - t_wall0 < 0.30:
+            t_now = self.node.get_sim_time()
+            if t_now is not None and t_now >= target:
+                return
+            time.sleep(0.002)
 
     def wait_ready(self, timeout_s: float = 20.0) -> None:
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout_s:
             has_js, q, _, _ = self.node.get_state()
-            rgb, depth = self.node.get_rgbd()
+            rgb, depth, _, _ = self.node.get_rgbd_with_seq()
             if has_js and rgb is not None and depth is not None:
                 self.q_ref = q.copy()
                 print(
@@ -386,6 +455,22 @@ class GazeboZeroShotSorter:
     def _get_cam_pose(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         T_ee = compute_fk(q)
         return T_ee[:3, 3] + T_ee[:3, :3] @ P_CAM_EE, T_ee[:3, :3] @ R_CAM_EE
+
+    def _get_clean_qd(self, q: np.ndarray, qd_msg: np.ndarray) -> np.ndarray:
+        t_now = self.node.get_sim_time()
+        if t_now is None:
+            t_now = time.monotonic()
+        if self.prev_q is not None and self.prev_q_t is not None:
+            dt = t_now - self.prev_q_t
+            if dt > 0.005:
+                qd_fd = np.clip((q - self.prev_q) / dt, -3.5, 3.5)
+                self.qd_filt = 0.55 * self.qd_filt + 0.45 * qd_fd
+                self.prev_q = q.copy()
+                self.prev_q_t = t_now
+                return self.qd_filt.copy()
+        self.prev_q = q.copy()
+        self.prev_q_t = t_now
+        return np.clip(qd_msg, -3.5, 3.5)
 
     def _arc_waypoint(
         self, p_cur: np.ndarray, tgt_xy: np.ndarray, z_cruise: float, max_dth: float = 0.45
@@ -521,11 +606,12 @@ class GazeboZeroShotSorter:
         phase_oh = np.zeros(4, dtype=float)
         phase_oh[min(self.phase, 3)] = 1.0
         p_pinch_rel = p_pinch - np.array([0.0, 0.0, TABLE_Z])
+        grip_obs = np.array([grip[0], grip[0]], dtype=float) if abs(grip[0] - grip[1]) > 0.006 else grip
         return np.concatenate(
             [
                 q,
                 qd,
-                grip,
+                grip_obs,
                 p_pinch_rel,
                 cube_pos - p_pinch,
                 goal_pos - cube_pos,
@@ -535,10 +621,14 @@ class GazeboZeroShotSorter:
             ]
         ).astype(np.float32)
 
-    def _update_vision(self, q: np.ndarray) -> dict[str, Detection]:
-        rgb, depth = self.node.get_rgbd()
+    def _update_vision(self, q: np.ndarray, require_new: bool = False) -> tuple[bool, dict[str, Detection]]:
+        rgb, depth, r_seq, d_seq = self.node.get_rgbd_with_seq()
         if rgb is None or depth is None:
-            return self.last_detections
+            return False, self.last_detections
+        if require_new and (r_seq <= self.last_vis_seq[0] or d_seq <= self.last_vis_seq[1]):
+            return False, self.last_detections
+
+        self.last_vis_seq = (r_seq, d_seq)
         cam_pos, cam_rot = self._get_cam_pose(q)
         dets = self.detector.detect(rgb, depth, cam_pos, cam_rot, self.bin_xy_list)
         self.last_detections = dets
@@ -553,10 +643,29 @@ class GazeboZeroShotSorter:
             )
             cv2.imshow("ROS 2 Gazebo Wrist-Cam HUD", hud)
             cv2.waitKey(1)
-        return dets
+        return True, dets
 
-    def _step_control(self, dq: np.ndarray, grip_cmd: float, update_vision: bool = True) -> None:
+    def _wait_stationary_frames(self, q_hold: np.ndarray, n_frames: int = 2) -> list[dict[str, Detection]]:
+        for _ in range(4):
+            self.node.send_cmd(q_hold, GRIP_OPEN)
+            self._sleep_sim_dt(self.dt)
+
+        _, _, r0, d0 = self.node.get_rgbd_with_seq()
+        self.last_vis_seq = (r0, d0)
+        captured: list[dict[str, Detection]] = []
         t0 = time.monotonic()
+
+        while len(captured) < n_frames and (time.monotonic() - t0) < 2.2:
+            self.node.send_cmd(q_hold, GRIP_OPEN)
+            _, q_now, _, _ = self.node.get_state()
+            is_new, dets = self._update_vision(q_now, require_new=True)
+            if is_new:
+                captured.append(dets)
+            else:
+                time.sleep(0.015)
+        return captured
+
+    def _step_control(self, dq: np.ndarray, grip_cmd: float, update_vision: bool = False) -> None:
         _, q, _, _ = self.node.get_state()
         self.q_ref = 0.75 * self.q_ref + 0.25 * q + dq
         self.q_ref = np.clip(self.q_ref, q - 0.18, q + 0.18)
@@ -565,11 +674,9 @@ class GazeboZeroShotSorter:
         self.total_steps += 1
 
         if update_vision:
-            self._update_vision(q)
+            self._update_vision(q, require_new=False)
 
-        rem = self.dt - (time.monotonic() - t0)
-        if rem > 0.001:
-            time.sleep(rem)
+        self._sleep_sim_dt(self.dt)
 
     def move_to_joints(self, q_goal: np.ndarray, grip_val: float = GRIP_OPEN, steps: int = 35) -> None:
         _, q0, _, _ = self.node.get_state()
@@ -579,10 +686,7 @@ class GazeboZeroShotSorter:
             q_des = q0 + (q_goal - q0) * s
             self.q_ref = np.clip(q_des, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
             self.node.send_cmd(self.q_ref, grip_val)
-            if i % 3 == 0:
-                _, q_now, _, _ = self.node.get_state()
-                self._update_vision(q_now)
-            time.sleep(self.dt)
+            self._sleep_sim_dt(self.dt)
 
     def scan_360(self, needed: set[str] | None = None) -> dict[str, tuple[np.ndarray, float]]:
         self.active_color = None
@@ -591,44 +695,35 @@ class GazeboZeroShotSorter:
 
         z_scan = TABLE_Z + 0.225
         r_scan = 0.185
+        stops = [-2.75, -1.96, -1.18, -0.39, 0.39, 1.18, 1.96, 2.75]
+
         _, q_cur, _, _ = self.node.get_state()
         p_cur = self._get_pinch_pos(q_cur)
         th_cur = float(np.arctan2(p_cur[1], p_cur[0]))
-        p_start = np.array([r_scan * np.cos(th_cur), r_scan * np.sin(th_cur), z_scan], dtype=float)
+        if th_cur > 0.0:
+            stops = list(reversed(stops))
 
-        self.state_text = "SCAN PREP"
-        for st in range(30):
-            _, q, _, _ = self.node.get_state()
-            dq = self._ik_step(q, p_start, w_ori=0.14, max_dq=0.080)
-            self._step_control(dq, GRIP_OPEN, update_vision=(st % 2 == 0))
-            if np.linalg.norm(self._get_pinch_pos(q) - p_start) < 0.018 and st >= 8:
-                break
+        for idx, th in enumerate(stops):
+            p_tgt = np.array([r_scan * np.cos(th), r_scan * np.sin(th), z_scan], dtype=float)
+            self.state_text = f"SCAN {idx + 1}/{len(stops)} ({int(np.rad2deg(th)):+4d} deg)"
 
-        th_first = -2.60 if th_cur <= 0.0 else 2.60
-        th_end = -th_first
-        legs = [
-            (th_cur, th_first, max(18, int(abs(th_first - th_cur) / 0.065))),
-            (th_first, th_end, max(55, int(abs(th_end - th_first) / 0.055))),
-        ]
-
-        for leg_i, (a0, a1, n_steps) in enumerate(legs):
-            for st in range(n_steps):
-                u = (st + 1) / n_steps
-                s = 0.5 - 0.5 * np.cos(np.pi * u)
-                th = a0 + (a1 - a0) * s
-                p_des = np.array([r_scan * np.cos(th), r_scan * np.sin(th), z_scan], dtype=float)
-                self.state_text = f"SCAN 360 ({int(np.rad2deg(th)):+4d} deg)"
+            for st in range(36):
                 _, q, _, _ = self.node.get_state()
-                dq = self._ik_step(q, p_des, w_ori=0.14, max_dq=0.085)
-                self._step_control(dq, GRIP_OPEN, update_vision=(st % 2 == 0))
+                p_now = self._get_pinch_pos(q)
+                arc_pt, ang_err = self._arc_waypoint(p_now, p_tgt[:2], z_scan, max_dth=0.45)
+                p_des = arc_pt if ang_err > 0.32 else p_tgt
+                dq = self._ik_step(q, p_des, w_ori=0.16, max_dq=0.095)
+                self._step_control(dq, GRIP_OPEN, update_vision=False)
+                if np.linalg.norm(self._get_pinch_pos(q) - p_tgt) < 0.016 and st >= 8:
+                    break
 
-                for c, det in self.last_detections.items():
+            frames = self._wait_stationary_frames(self.q_ref, n_frames=2)
+            for dets in frames:
+                for c, det in dets.items():
                     if c in target_set:
                         samples[c].append((det.pos.copy(), det.edge))
 
-                if leg_i == 1 and all(len(samples[c]) >= 4 for c in target_set):
-                    break
-            if all(len(samples[c]) >= 4 for c in target_set):
+            if all(len(samples[c]) >= 2 for c in target_set):
                 break
 
         found: dict[str, tuple[np.ndarray, float]] = {}
@@ -640,18 +735,18 @@ class GazeboZeroShotSorter:
                 )
         return found
 
-    def retract_smooth(self, z_lift: float = 0.16, steps: int = 26) -> None:
+    def retract_smooth(self, z_lift: float = 0.16, steps: int = 24) -> None:
         _, q_cur, _, _ = self.node.get_state()
         xy_hold = self._get_pinch_pos(q_cur)[:2].copy()
         p_des = np.array([xy_hold[0], xy_hold[1], TABLE_Z + z_lift], dtype=float)
         for st in range(steps):
             _, q, _, _ = self.node.get_state()
             dq = self._ik_step(q, p_des, w_ori=0.10, max_dq=0.090)
-            self._step_control(dq, GRIP_OPEN, update_vision=(st % 3 == 0))
+            self._step_control(dq, GRIP_OPEN, update_vision=False)
             if self._get_pinch_pos(q)[2] >= p_des[2] - 0.015 and st >= 10:
                 break
 
-    def sort_cube(self, color: str, est_pos: np.ndarray, est_edge: float, max_steps: int = 300) -> bool:
+    def sort_cube(self, color: str, est_pos: np.ndarray, est_edge: float, max_steps: int = 280) -> bool:
         self.active_color = color
         self.cube_half_sizes[color] = 0.5 * est_edge
         self.phase = 0
@@ -659,6 +754,9 @@ class GazeboZeroShotSorter:
         self.close_timer = 0
         self.lifted = False
         self.prev_action = np.zeros(6, dtype=float)
+        self.prev_q = None
+        self.prev_q_t = None
+        self.qd_filt = np.zeros(NUM_DOF, dtype=float)
 
         cube_est = est_pos.copy()
         edge_est = float(est_edge)
@@ -666,16 +764,19 @@ class GazeboZeroShotSorter:
         release_timer = 0
 
         for step in range(max_steps):
-            _, q, qd, grip = self.node.get_state()
+            _, q, qd_msg, grip = self.node.get_state()
+            qd = self._get_clean_qd(q, qd_msg)
             p_pinch = self._get_pinch_pos(q)
 
-            if self.phase == 0 or (self.phase == 1 and self.close_timer == 0):
-                det = self.last_detections.get(color)
-                if det is not None and np.linalg.norm(det.pos[:2] - cube_est[:2]) < 0.085:
-                    cube_est = 0.65 * cube_est + 0.35 * det.pos
-                    edge_est = 0.75 * edge_est + 0.25 * det.edge
-                    self.cube_half_sizes[color] = 0.5 * edge_est
-            else:
+            if self.phase == 0 and np.linalg.norm(qd) < 0.40:
+                is_new, dets = self._update_vision(q, require_new=True)
+                if is_new:
+                    det = dets.get(color)
+                    if det is not None and np.linalg.norm(det.pos[:2] - cube_est[:2]) < 0.065:
+                        cube_est = 0.70 * cube_est + 0.30 * det.pos
+                        edge_est = 0.80 * edge_est + 0.20 * det.edge
+                        self.cube_half_sizes[color] = 0.5 * edge_est
+            elif self.phase >= 2:
                 cube_est = p_pinch.copy()
 
             phase_names = ("APPROACH", "GRASP", "TRANSPORT", "RELEASE")
@@ -703,19 +804,19 @@ class GazeboZeroShotSorter:
                 grip_pinch = float(np.clip(0.5 * (edge_est - 0.0013) - self.pinch_margin, 0.0, 0.022))
                 grip_cmd = max(grip_cmd, grip_pinch)
 
-            self._step_control(dq, grip_cmd, update_vision=(step % 2 == 0))
+            self._step_control(dq, grip_cmd, update_vision=(self.show_hud and step % 4 == 0))
 
             if release_timer >= 18:
-                self.retract_smooth(z_lift=0.16, steps=26)
+                self.retract_smooth(z_lift=0.16, steps=24)
                 return True
 
-        self.retract_smooth(z_lift=0.16, steps=22)
+        self.retract_smooth(z_lift=0.16, steps=20)
         return False
 
     def run_once(self) -> dict[str, bool]:
         self.wait_ready()
-        self.state_text = "MOVING TO START"
-        self.move_to_joints(np.array([0.0, -0.15, -0.35, 0.0, 0.45], dtype=float), GRIP_OPEN, steps=35)
+        self.state_text = "MOVING TO READY"
+        self.move_to_joints(self.q_ready, GRIP_OPEN, steps=35)
 
         detected = self.scan_360()
         print("\n=== Gazebo Wrist-Cam 360° Scan (Zero Ground-Truth Input) ===")
@@ -745,14 +846,20 @@ class GazeboZeroShotSorter:
                     key=lambda c: abs(np.arctan2(detected[c][0][1], detected[c][0][0]) - th_cur),
                 )
                 est_p, est_e = detected.pop(next_c)
-                self.sort_cube(next_c, est_p, est_e)
-                self.sorted_colors.add(next_c)
+                ok = self.sort_cube(next_c, est_p, est_e)
+                if ok:
+                    self.sorted_colors.add(next_c)
 
         self.active_color = None
         self.state_text = "ALL SORTED - HOME"
-        self.move_to_joints(np.array([0.0, -0.15, -0.35, 0.0, 0.45], dtype=float), GRIP_OPEN, steps=35)
+        self.move_to_joints(self.q_ready, GRIP_OPEN, steps=30)
         print(f"\n[ros2nodes] Finished pass | mode={self.mode} | steps={self.total_steps}")
         return {c: (c in self.sorted_colors) for c in COLORS}
+
+
+def _spin_loop(node: Node, stop_ev: threading.Event) -> None:
+    while rclpy.ok() and not stop_ev.is_set():
+        rclpy.spin_once(node, timeout_sec=0.02)
 
 
 def main() -> None:
@@ -761,12 +868,13 @@ def main() -> None:
     parser.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS)
     parser.add_argument("--no-hud", action="store_true")
     parser.add_argument("--rate", type=float, default=25.0)
-    parser.add_argument("--pinch-margin", type=float, default=0.0025)
+    parser.add_argument("--pinch-margin", type=float, default=0.0035)
     args, _ = parser.parse_known_args()
 
     rclpy.init()
     node = GazeboArmInterface()
-    spin_thread = threading.Thread(target=rclpy.spin, args=(node,), daemon=True)
+    stop_ev = threading.Event()
+    spin_thread = threading.Thread(target=_spin_loop, args=(node, stop_ev), daemon=True)
     spin_thread.start()
 
     try:
@@ -780,12 +888,15 @@ def main() -> None:
         )
         sorter.run_once()
         if not args.no_hud:
-            time.sleep(1.5)
+            time.sleep(1.0)
     finally:
         if not args.no_hud:
             cv2.destroyAllWindows()
+        stop_ev.set()
+        spin_thread.join(timeout=1.5)
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":
