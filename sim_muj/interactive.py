@@ -1,8 +1,11 @@
+'''
+this is the interactive sandbox for the arm
+'''
+
 import argparse
 import os
 from pathlib import Path
 import sys
-import time
 import cv2
 import mujoco
 import numpy as np
@@ -12,9 +15,15 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from custom_kin.arm_deets import JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS, NUM_DOF
+from custom_kin.arm_deets import NUM_DOF
 from custom_kin.fk import compute_fk, compute_jacobian
-from cv import BGR_COLORS, Detection, WristCamDetector
+from cv import (
+    BGR_COLORS,
+    Detection,
+    SmoothActuatorDriver,
+    WristCamDetector,
+    apply_realistic_cube_weights,
+)
 from env import ArmPickEnv, COLORS
 
 
@@ -31,11 +40,10 @@ class InteractiveArmSandbox:
         model_path: Path,
         domain_rand: bool = False,
         seed: int = 42,
-        delay: float = 0.012,
+        speed: float = 1.0,
     ) -> None:
         self.domain_rand = domain_rand
         self.seed = seed
-        self.delay = delay
         self.use_residual = True
 
         self.env = ArmPickEnv(
@@ -44,6 +52,9 @@ class InteractiveArmSandbox:
             domain_rand=domain_rand,
             variable_size=True,
             render_mode="human",
+        )
+        self.driver = SmoothActuatorDriver(
+            self.env, real_time=True, speed=speed, sync_every=5
         )
         self.policy = PPO.load(model_path, device="cpu") if model_path.exists() else None
         if self.policy is None:
@@ -101,6 +112,8 @@ class InteractiveArmSandbox:
 
     def _reset_scene(self, seed: int) -> None:
         self.env.reset(seed=seed)
+        apply_realistic_cube_weights(self.env)
+        self.driver.reset()
         self.cube_map.clear()
         self.pending_hits = {c: [] for c in COLORS}
         self.sorted_colors.clear()
@@ -277,12 +290,14 @@ class InteractiveArmSandbox:
         return panel
 
     def _draw_full_hud(self) -> np.ndarray:
+        telem = f"LOAD: {self.driver.peak_torque_nm:4.1f} Nm | SPD: {self.driver.ee_speed_mms:5.0f} mm/s"
         cam_bgr = self.detector.draw_hud(
             self.last_rgb,
             self.last_detections,
             self.state_text,
             self.active_color,
             self.sorted_colors,
+            telemetry=telem,
         )
         radar_bgr = self._draw_radar()
         top = np.hstack([cam_bgr, radar_bgr])
@@ -298,14 +313,14 @@ class InteractiveArmSandbox:
         cv2.putText(footer, l2, (8, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (140, 200, 230), 1, cv2.LINE_AA)
         return np.vstack([top, footer])
 
-    def _poll_ui(self) -> int:
+    def _poll_ui(self, refresh_hud: bool = True) -> int:
         if self.env.viewer is not None and not self.env.viewer.is_running():
             self.running = False
             self.abort_task = True
             return -1
 
-        hud = self._draw_full_hud()
-        cv2.imshow(HUD_WIN, hud)
+        if refresh_hud:
+            cv2.imshow(HUD_WIN, self._draw_full_hud())
         key = cv2.waitKey(1) & 0xFF
         if key == 255:
             return -1
@@ -347,7 +362,7 @@ class InteractiveArmSandbox:
 
         return key
 
-    def _ik_step(self, p_des: np.ndarray, w_ori: float = 0.12, max_dq: float = 0.10) -> np.ndarray:
+    def _ik_step(self, p_des: np.ndarray, w_ori: float = 0.12, max_dq: float = 0.095) -> np.ndarray:
         q = self.env._get_arm_q()
         T_ee = compute_fk(q)
         p_ee = T_ee[:3, 3]
@@ -358,8 +373,8 @@ class InteractiveArmSandbox:
 
         err_pos = p_des - p_pinch
         pos_norm = float(np.linalg.norm(err_pos))
-        if pos_norm > 0.035:
-            err_pos = err_pos * (0.035 / pos_norm)
+        if pos_norm > 0.032:
+            err_pos = err_pos * (0.032 / pos_norm)
 
         z_des = np.array([0.0, 0.0, -1.0])
         if float(np.dot(z_tool, z_des)) < -0.95:
@@ -383,33 +398,20 @@ class InteractiveArmSandbox:
         return dq
 
     def _step_physics(
-        self, dq: np.ndarray, grip_cmd: float, update_vision: bool = True, hold_q: np.ndarray | None = None
+        self,
+        dq: np.ndarray,
+        grip_cmd: float,
+        update_vision: bool = True,
+        hold_q: np.ndarray | None = None,
+        max_dq: float = 0.092,
+        max_ddq: float = 0.020,
     ) -> int:
-        if hold_q is not None:
-            self.env.q_ref = hold_q.copy()
-        else:
-            q = self.env._get_arm_q()
-            self.env.q_ref = 0.75 * self.env.q_ref + 0.25 * q + dq
-            self.env.q_ref = np.clip(self.env.q_ref, q - 0.18, q + 0.18)
-            self.env.q_ref = np.clip(self.env.q_ref, JOINT_LOWER_LIMITS, JOINT_UPPER_LIMITS)
-
-        ctrl_now = np.concatenate([self.env.q_ref, [grip_cmd, grip_cmd]])
-        self.env.cmd_queue.append(ctrl_now)
-        ctrl_exec = self.env.cmd_queue.popleft()
-        self.env.data.ctrl[:5] = ctrl_exec[:5]
-        self.env.data.ctrl[5:7] = ctrl_exec[5:7]
-
-        for _ in range(self.env.n_substeps):
-            mujoco.mj_step(self.env.model, self.env.data)
-
+        self.driver.step(
+            dq, grip_cmd, max_dq=max_dq, max_ddq=max_ddq, hold_q=hold_q
+        )
         if update_vision:
             self._capture_and_detect()
-
-        self.env.render()
-        key = self._poll_ui()
-        if self.delay > 0:
-            time.sleep(self.delay)
-        return key
+        return self._poll_ui(refresh_hud=update_vision)
 
     def _gripper_gap_mm(self) -> float:
         grip_q = float(np.mean([self.env.data.qpos[i] for i in self.env.grip_qpos_ids]))
@@ -419,61 +421,70 @@ class InteractiveArmSandbox:
         self.active_color = None
         self.state_text = "MOVING HOME"
         p_home = np.array([0.20, 0.0, self.env.table_z + 0.21], dtype=float)
-        for st in range(40):
+        for st in range(44):
             if self.abort_task:
                 return
             p_cur = self.env._get_pinch_pos()
-            arc_pt, ang_err = self.env._arc_waypoint(p_cur, p_home[:2], p_home[2], max_dth=0.45)
-            dq = self._ik_step(arc_pt if ang_err > 0.30 else p_home, w_ori=0.12, max_dq=0.11)
-            self._step_physics(dq, self.env.grip_open, update_vision=(st % 2 == 0))
-            if np.linalg.norm(self.env._get_pinch_pos() - p_home) < 0.015 and st >= 10:
+            arc_pt, ang_err = self.env._arc_waypoint(p_cur, p_home[:2], p_home[2], max_dth=0.40)
+            dq = self._ik_step(arc_pt if ang_err > 0.28 else p_home, w_ori=0.12, max_dq=0.080)
+            self._step_physics(dq, self.env.grip_open, update_vision=(st % 3 == 0), max_dq=0.080, max_ddq=0.015)
+            if np.linalg.norm(self.env._get_pinch_pos() - p_home) < 0.014 and st >= 12:
                 break
         self.q_hold = self.env._get_arm_q()
         self.grip_hold = self.env.grip_open
         self.state_text = "HOME - READY"
 
-    def retract_smooth(self, z_lift: float = 0.16, steps: int = 24) -> None:
+    def retract_smooth(self, z_lift: float = 0.16, steps: int = 28) -> None:
         xy_hold = self.env._get_pinch_pos()[:2].copy()
         p_des = np.array([xy_hold[0], xy_hold[1], self.env.table_z + z_lift], dtype=float)
         for st in range(steps):
             if self.abort_task:
                 return
-            dq = self._ik_step(p_des, w_ori=0.10, max_dq=0.11)
-            self._step_physics(dq, self.env.grip_open, update_vision=(st % 3 == 0))
-            if self.env._get_pinch_pos()[2] >= p_des[2] - 0.015 and st >= 10:
+            dq = self._ik_step(p_des, w_ori=0.10, max_dq=0.075)
+            self._step_physics(dq, self.env.grip_open, update_vision=(st % 3 == 0), max_dq=0.075, max_ddq=0.015)
+            if self.env._get_pinch_pos()[2] >= p_des[2] - 0.012 and st >= 12:
                 break
 
     def scan_360(self, needed: set[str] | None = None) -> dict[str, tuple[np.ndarray, float]]:
         self.active_color = None
         target_set = set(COLORS) if needed is None else needed
         samples: dict[str, list[tuple[np.ndarray, float]]] = {c: [] for c in COLORS}
-        angles = [-2.55, -1.53, -0.51, 0.51, 1.53, 2.55]
+
         z_scan = self.env.table_z + 0.225
         r_scan = 0.185
+        p_cur = self.env._get_pinch_pos()
+        th_cur = float(np.arctan2(p_cur[1], p_cur[0]))
+        th_first = -2.65 if th_cur <= 0.0 else 2.65
+        th_end = -th_first
 
-        for idx, th in enumerate(angles):
+        legs = [(th_cur, th_first, 45), (th_first, th_end, 115)]
+        for leg_i, (a0, a1, n_steps) in enumerate(legs):
             if self.abort_task:
                 break
-            self.state_text = f"SCAN 360 [{idx + 1}/{len(angles)}]"
-            p_tgt = np.array([r_scan * np.cos(th), r_scan * np.sin(th), z_scan], dtype=float)
-            for st in range(42):
+            for st in range(n_steps):
                 if self.abort_task:
                     break
-                p_cur = self.env._get_pinch_pos()
-                arc_pt, ang_err = self.env._arc_waypoint(p_cur, p_tgt[:2], z_scan, max_dth=0.45)
-                p_des = arc_pt if ang_err > 0.30 else p_tgt
-                dq = self._ik_step(p_des, w_ori=0.14, max_dq=0.12)
-                self._step_physics(dq, self.env.grip_open, update_vision=(st % 2 == 0))
+                u = (st + 1) / n_steps
+                s = 0.5 - 0.5 * np.cos(np.pi * u)
+                th = a0 + (a1 - a0) * s
+                p_des = np.array([r_scan * np.cos(th), r_scan * np.sin(th), z_scan], dtype=float)
+                self.state_text = f"SCAN 360 ({int(np.rad2deg(th)):+4d} deg)"
+                dq = self._ik_step(p_des, w_ori=0.14, max_dq=0.075)
+                self._step_physics(dq, self.env.grip_open, update_vision=(st % 2 == 0), max_dq=0.075, max_ddq=0.014)
 
                 for c, det in self.last_detections.items():
                     if c in target_set:
                         samples[c].append((det.pos.copy(), det.edge))
 
-                if np.linalg.norm(self.env._get_pinch_pos() - p_tgt) < 0.018 and st >= 12:
+                if leg_i == 1 and all(len(samples[c]) >= 4 for c in target_set):
                     break
-
-            if all(len(samples[c]) >= 3 for c in target_set):
+            if all(len(samples[c]) >= 4 for c in target_set):
                 break
+
+        for st in range(8):
+            if self.abort_task:
+                break
+            self._step_physics(np.zeros(NUM_DOF), self.env.grip_open, update_vision=(st == 0), max_dq=0.05, max_ddq=0.014)
 
         found: dict[str, tuple[np.ndarray, float]] = {}
         for c in target_set:
@@ -490,7 +501,7 @@ class InteractiveArmSandbox:
             self.state_text = f"SCAN DONE ({len(self.cube_map)} FOUND)"
         return found
 
-    def sort_cube(self, color: str, custom_goal: np.ndarray | None = None, max_steps: int = 280) -> bool:
+    def sort_cube(self, color: str, custom_goal: np.ndarray | None = None, max_steps: int = 300) -> bool:
         if color not in self.cube_map:
             self.scan_360(needed={color})
             if self.abort_task or color not in self.cube_map:
@@ -534,9 +545,9 @@ class InteractiveArmSandbox:
                         self.cube_map[color] = (cube_est.copy(), edge_est)
                 elif self.env.phase == 2:
                     gap_mm = self._gripper_gap_mm()
-                    if self.env.phase_timer > 6 and gap_mm < 7.5 and slip_count < 2:
+                    if self.env.phase_timer > 8 and gap_mm < 7.5 and slip_count < 2:
                         slip_count += 1
-                        self.retract_smooth(z_lift=0.19, steps=22)
+                        self.retract_smooth(z_lift=0.19, steps=26)
                         rescan = self.scan_360(needed={color})
                         if self.abort_task:
                             break
@@ -561,7 +572,7 @@ class InteractiveArmSandbox:
 
                 if self.env.phase == 3 and (grip_nom == self.env.grip_open or release_timer > 0):
                     release_timer += 1
-                    dq = dq_base
+                    dq = dq_base * 0.4
                     grip_cmd = self.env.grip_open
                     self.env.prev_action = np.zeros(6, dtype=float)
                 elif self.use_residual and self.policy is not None:
@@ -576,11 +587,19 @@ class InteractiveArmSandbox:
                     grip_cmd = grip_nom
                     self.env.prev_action = np.zeros(6, dtype=float)
 
-                self._step_physics(dq, grip_cmd, update_vision=(step % 2 == 0))
+                carrying = self.env.phase == 2
+                vis_div = 2 if self.env.phase in (0, 1) else 3
+                self._step_physics(
+                    dq,
+                    grip_cmd,
+                    update_vision=(step % vis_div == 0),
+                    max_dq=0.088 if carrying else 0.095,
+                    max_ddq=0.018 if carrying else 0.024,
+                )
 
-                if release_timer >= 14:
+                if release_timer >= 18:
                     completed = True
-                    self.retract_smooth(z_lift=0.16, steps=22)
+                    self.retract_smooth(z_lift=0.16, steps=26)
                     break
         finally:
             self.env.zone_targets[color] = saved_goal
@@ -689,15 +708,17 @@ class InteractiveArmSandbox:
                     p_cur, self.manual_pos[:2], max(self.manual_pos[2], self.env.table_z + 0.12)
                 )
                 p_des = arc_pt if ang_err > 0.45 else self.manual_pos
-                dq = self._ik_step(p_des, w_ori=0.12, max_dq=0.09)
-                key = self._step_physics(dq, self.grip_hold, update_vision=(step_i % 2 == 0))
+                dq = self._ik_step(p_des, w_ori=0.12, max_dq=0.080)
+                key = self._step_physics(
+                    dq, self.grip_hold, update_vision=(step_i % 3 == 0), max_dq=0.080, max_ddq=0.016
+                )
                 if key != -1 and self.manual_mode:
                     self._handle_manual_key(key)
             else:
                 self._step_physics(
                     np.zeros(NUM_DOF),
                     self.grip_hold,
-                    update_vision=(step_i % 3 == 0),
+                    update_vision=(step_i % 4 == 0),
                     hold_q=self.q_hold,
                 )
             step_i += 1
@@ -717,7 +738,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", type=Path, default=default_model)
     parser.add_argument("--domain-rand", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--delay", type=float, default=0.012)
+    parser.add_argument("--speed", type=float, default=1.0)
     return parser.parse_args()
 
 
@@ -727,7 +748,7 @@ def main() -> None:
         model_path=args.model,
         domain_rand=args.domain_rand,
         seed=args.seed,
-        delay=args.delay,
+        speed=args.speed,
     )
     sandbox.run()
 
