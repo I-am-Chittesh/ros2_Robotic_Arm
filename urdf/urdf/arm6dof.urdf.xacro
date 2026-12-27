@@ -17,19 +17,109 @@
   <joint name="link6_to_ee" type="fixed">
     <parent link="link6" />
     <child link="ee_link" />
-    <!-- Adjust Z if ee_link sits slightly short or past the fingertip pinch point -->
     <origin xyz="0 0 -0.05" rpy="0 0 0" />
   </joint>
 
-  <!-- Preserve link6 and ee_link frames in Gazebo for wrist camera / TCP tracking -->
+  <!-- 4. Primitive RealSense-style Wrist RGB-D Camera (exact match to MuJoCo arm.xml) -->
+  <link name="wrist_cam_mount_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.016 0.024 0.010" />
+      </geometry>
+      <material name="cam_mount_mat">
+        <color rgba="0.18 0.20 0.23 1.0" />
+      </material>
+    </visual>
+    <inertial>
+      <mass value="0.005" />
+      <inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6" />
+    </inertial>
+  </link>
+  <joint name="ee_to_wrist_cam_mount" type="fixed">
+    <parent link="ee_link" />
+    <child link="wrist_cam_mount_link" />
+    <origin xyz="0 0.022 -0.008" rpy="0 0 0" />
+  </joint>
+
+  <link name="wrist_cam_link">
+    <visual name="cam_housing">
+      <origin xyz="-0.011 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.014 0.042 0.014" />
+      </geometry>
+      <material name="cam_body_mat">
+        <color rgba="0.10 0.12 0.15 1.0" />
+      </material>
+    </visual>
+    <visual name="cam_lens">
+      <origin xyz="-0.003 0 0" rpy="0 1.570796 0" />
+      <geometry>
+        <cylinder radius="0.0045" length="0.004" />
+      </geometry>
+      <material name="cam_lens_mat">
+        <color rgba="0.05 0.55 0.85 1.0" />
+      </material>
+    </visual>
+    <inertial>
+      <mass value="0.025" />
+      <inertia ixx="2e-6" ixy="0" ixz="0" iyy="2e-6" iyz="0" izz="2e-6" />
+    </inertial>
+  </link>
+  <joint name="ee_to_wrist_cam" type="fixed">
+    <parent link="ee_link" />
+    <child link="wrist_cam_link" />
+    <origin xyz="0.0 0.034407 0.004884" rpy="0 -1.425486 -1.570796" />
+  </joint>
+
+  <!-- Preserve fixed joints in Gazebo so sensor and TCP frames stay exact -->
   <gazebo reference="joint6">
     <preserveFixedJoint>true</preserveFixedJoint>
   </gazebo>
   <gazebo reference="link6_to_ee">
     <preserveFixedJoint>true</preserveFixedJoint>
   </gazebo>
+  <gazebo reference="ee_to_wrist_cam_mount">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
+  <gazebo reference="ee_to_wrist_cam">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
 
-  <!-- 4. Include ros2_control hardware interface and Gazebo Harmonic plugin -->
+  <!-- Gazebo Harmonic RGB-D camera sensor -->
+  <gazebo reference="wrist_cam_link">
+    <sensor name="wrist_cam" type="rgbd_camera">
+      <always_on>true</always_on>
+      <update_rate>20</update_rate>
+      <visualize>true</visualize>
+      <topic>wrist_cam</topic>
+      <gz_frame_id>wrist_cam_link</gz_frame_id>
+      <camera>
+        <horizontal_fov>1.35081</horizontal_fov>
+        <image>
+          <width>320</width>
+          <height>240</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.03</near>
+          <far>2.0</far>
+        </clip>
+      </camera>
+    </sensor>
+  </gazebo>
+
+  <!-- High-friction gripper jaw contacts for reliable DART grasping -->
+  <gazebo reference="gripper_link_left">
+    <mu1>1.6</mu1>
+    <mu2>1.6</mu2>
+  </gazebo>
+  <gazebo reference="gripper_link_right">
+    <mu1>1.6</mu1>
+    <mu2>1.6</mu2>
+  </gazebo>
+
+  <!-- 5. Include ros2_control hardware interface and Gazebo Harmonic plugin -->
   <xacro:include filename="$(find arm6dof_description)/urdf/arm6dof.ros2_control.xacro" />
 
 </robot>
