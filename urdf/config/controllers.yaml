@@ -57,5 +57,4 @@ gripper_forward_controller:
   ros__parameters:
     joints:
       - gripper_joint_left
-      - gripper_joint_right
     interface_name: position
