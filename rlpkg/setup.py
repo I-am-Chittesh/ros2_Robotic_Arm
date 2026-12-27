@@ -21,6 +21,7 @@ setup(
             "policyconv = rlpkg.policyconv:main",
             "ros2nodes = rlpkg.ros2nodes:main",
             "benchmark = rlpkg.benchmark:main",
+            "armcontrol = rlpkg.armcontrol:main",
         ],
     },
 )
