@@ -12,15 +12,20 @@
     <origin xyz="0 0 0" rpy="0 0 0" />
   </joint>
 
-  <!-- 3. Fixed Tool Center Point (TCP) between gripper fingertips -->
-  <link name="ee_link" />
+  <!-- 3. Fixed Tool Center Point (TCP) with inertial so sdformat preserves it -->
+  <link name="ee_link">
+    <inertial>
+      <mass value="0.005" />
+      <inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6" />
+    </inertial>
+  </link>
   <joint name="link6_to_ee" type="fixed">
     <parent link="link6" />
     <child link="ee_link" />
     <origin xyz="0 0 -0.05" rpy="0 0 0" />
   </joint>
 
-  <!-- 4. Primitive RealSense-style Wrist RGB-D Camera (exact match to MuJoCo arm.xml) -->
+  <!-- 4. Primitive Wrist RGB-D Camera attached directly to link6 (matches MuJoCo arm.xml) -->
   <link name="wrist_cam_mount_link">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -36,10 +41,10 @@
       <inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6" />
     </inertial>
   </link>
-  <joint name="ee_to_wrist_cam_mount" type="fixed">
-    <parent link="ee_link" />
+  <joint name="link6_to_wrist_cam_mount" type="fixed">
+    <parent link="link6" />
     <child link="wrist_cam_mount_link" />
-    <origin xyz="0 0.022 -0.008" rpy="0 0 0" />
+    <origin xyz="0 0.022 -0.058" rpy="0 0 0" />
   </joint>
 
   <link name="wrist_cam_link">
@@ -66,23 +71,20 @@
       <inertia ixx="2e-6" ixy="0" ixz="0" iyy="2e-6" iyz="0" izz="2e-6" />
     </inertial>
   </link>
-  <joint name="ee_to_wrist_cam" type="fixed">
-    <parent link="ee_link" />
+  <joint name="link6_to_wrist_cam" type="fixed">
+    <parent link="link6" />
     <child link="wrist_cam_link" />
-    <origin xyz="0.0 0.034407 0.004884" rpy="0 -1.425486 -1.570796" />
+    <origin xyz="0.0 0.034407 -0.045116" rpy="0 -1.425486 -1.570796" />
   </joint>
 
-  <!-- Preserve fixed joints in Gazebo so sensor and TCP frames stay exact -->
+  <!-- Preserve fixed joints in Gazebo -->
   <gazebo reference="joint6">
     <preserveFixedJoint>true</preserveFixedJoint>
   </gazebo>
   <gazebo reference="link6_to_ee">
     <preserveFixedJoint>true</preserveFixedJoint>
   </gazebo>
-  <gazebo reference="ee_to_wrist_cam_mount">
-    <preserveFixedJoint>true</preserveFixedJoint>
-  </gazebo>
-  <gazebo reference="ee_to_wrist_cam">
+  <gazebo reference="link6_to_wrist_cam">
     <preserveFixedJoint>true</preserveFixedJoint>
   </gazebo>
 
@@ -109,7 +111,7 @@
     </sensor>
   </gazebo>
 
-  <!-- High-friction gripper jaw contacts for reliable DART grasping -->
+  <!-- High-friction gripper jaw contacts for DART grasping -->
   <gazebo reference="gripper_link_left">
     <mu1>1.6</mu1>
     <mu2>1.6</mu2>
