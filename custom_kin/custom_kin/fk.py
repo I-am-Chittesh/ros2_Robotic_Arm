@@ -1,4 +1,6 @@
-"""Pure-NumPy Forward Kinematics, Geometric Jacobian, and Manipulability solver."""
+'''
+numpy based fk eqns
+'''
 
 from typing import Dict, List, Tuple
 import numpy as np

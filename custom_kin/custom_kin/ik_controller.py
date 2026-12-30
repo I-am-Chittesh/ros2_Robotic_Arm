@@ -1,4 +1,6 @@
-"""Direct Gazebo arm controller powered by custom_kin.ik (bypasses MoveIt 2)."""
+'''
+numpy based ik controller
+'''
 
 import argparse
 import sys

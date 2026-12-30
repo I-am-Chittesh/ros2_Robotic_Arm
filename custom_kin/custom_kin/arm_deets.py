@@ -1,4 +1,6 @@
-"""Exact kinematic chain parameters extracted from arm6dof.urdf.xacro."""
+'''
+arm xacro
+'''
 
 from dataclasses import dataclass
 from typing import Optional, Tuple

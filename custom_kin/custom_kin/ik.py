@@ -1,4 +1,6 @@
-"""Pure-NumPy Damped Least-Squares (DLS) Inverse Kinematics and Cartesian path planner."""
+'''
+numpy based ik qsns
+'''
 
 from dataclasses import dataclass
 import time

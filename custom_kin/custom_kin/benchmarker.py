@@ -1,4 +1,6 @@
-"""Workspace analysis, DLS damping ablation, and Custom DLS vs. MoveIt KDL benchmark."""
+'''
+workspace analysis and moveit kdl comparison
+'''
 
 import argparse
 from pathlib import Path
