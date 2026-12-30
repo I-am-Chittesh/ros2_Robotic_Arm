@@ -1,4 +1,4 @@
-## After installing ros2 jazz and install the following
+## after installing ros2 jazz and install the following
 1. Gazebo harmonic and packages
 ```
 sudo apt update && sudo apt install -y \

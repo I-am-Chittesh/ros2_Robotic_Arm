@@ -1,3 +1,7 @@
+'''
+custom wrote kin eqns for the 6-DOF robotic arm.
+'''
+
 from setuptools import find_packages, setup
 
 package_name = 'custom_kin'
@@ -13,7 +17,7 @@ setup(
     install_requires=['setuptools', 'numpy'],
     zip_safe=True,
     maintainer='Chittesh D',
-    maintainer_email='chittesh@todo.todo',
+    maintainer_email='iamchitteshd@gmail.com',
     description='Custom FK, Jacobian, DLS IK, and KDL benchmark for the 6-DOF robotic arm.',
     license='MIT',
     entry_points={
